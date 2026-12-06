@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeGllDashboardStats,
   computeGllSummaryMetrics,
   createSeedItems,
   detectBrandAndCategory,
@@ -137,3 +138,22 @@ test('reorderSampleItems moves an item to target index without mutating source a
   assert.equal(reordered[0].id, 'lev-gen-3');
   assert.equal(seeds[0].id, 'lev-gen-1');
 });
+
+test('computeGllDashboardStats computes KPI cards, ready percentage, and bar chart axis ticks', () => {
+  const seeds = createSeedItems();
+  const stats = computeGllDashboardStats(seeds);
+  assert.equal(stats.totalPc9, 4);
+  assert.equal(stats.fabricInhouse, 4);
+  assert.equal(stats.cuttingPending, 1);
+  assert.equal(stats.sewingPending, 1);
+  assert.equal(stats.readyToSend, 1);
+  assert.equal(stats.readyPct, 25);
+  assert.equal(stats.stageMetrics.length, 15);
+  assert.deepEqual(stats.axisTicks, [0, 1, 2, 3, 4]);
+
+  const emptyStats = computeGllDashboardStats([]);
+  assert.equal(emptyStats.totalPc9, 0);
+  assert.equal(emptyStats.readyPct, 0);
+  assert.deepEqual(emptyStats.axisTicks, [0]);
+});
+

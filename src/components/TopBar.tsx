@@ -114,7 +114,7 @@ export function TopBar({
             >
               <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden lg:inline">
-                {cloudConnected ? 'Cloud Sync' : 'Local Sync'}
+                {cloudConnected ? 'Firebase Live' : 'Connect Cloud'}
               </span>
             </button>
 

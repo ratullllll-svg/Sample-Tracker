@@ -245,8 +245,62 @@ export function computeGllSummaryMetrics(items: SampleItem[]): GllMetric[] {
     { id: 'ready_for_review', label: 'Ready for Review', val: count((i) => checked(i, 'ready_for_review')), tone: 'neutral' },
     { id: 'fit_review', label: 'Fit Review', val: count((i) => checked(i, 'fit_review')), tone: 'neutral' },
     { id: 'finish_review', label: 'Sent For Finish Review', val: count((i) => checked(i, 'finish_review')), tone: 'neutral' },
-    { id: 'ready_to_send', label: 'Ready to Send', val: count((i) => checked(i, 'ready_to_send')), tone: 'success' },
+    { id: 'ready_to_send', label: 'Ready to sent', val: count((i) => checked(i, 'ready_to_send')), tone: 'success' },
   ];
+}
+
+export interface GllDashboardStats {
+  metrics: GllMetric[];
+  stageMetrics: GllMetric[];
+  totalPc9: number;
+  fabricInhouse: number;
+  cuttingPending: number;
+  sewingPending: number;
+  readyToSend: number;
+  readyPct: number;
+  axisMax: number;
+  axisTicks: number[];
+}
+
+export function computeGllDashboardStats(items: SampleItem[]): GllDashboardStats {
+  const metrics = computeGllSummaryMetrics(items);
+  const byId = Object.fromEntries(metrics.map((m) => [m.id, m.val]));
+  const totalPc9 = byId.total_pc9 ?? 0;
+  const fabricInhouse = byId.fabric_inhouse ?? 0;
+  const cuttingPending = byId.cutting_pending ?? 0;
+  const sewingPending = byId.sewing_pending ?? 0;
+  const readyToSend = byId.ready_to_send ?? 0;
+  const readyPct = totalPc9 > 0 ? Math.round((readyToSend / totalPc9) * 100) : 0;
+
+  const stageMetrics = metrics.filter((m) => m.id !== 'total_pc9');
+  const maxVal = Math.max(totalPc9, ...stageMetrics.map((m) => m.val), 0);
+
+  let axisMax = 4;
+  let axisTicks = [0, 1, 2, 3, 4];
+  if (maxVal === 0) {
+    axisMax = 1;
+    axisTicks = [0];
+  } else if (maxVal <= 5) {
+    axisMax = maxVal;
+    axisTicks = Array.from({ length: maxVal + 1 }, (_, i) => i);
+  } else {
+    const step = Math.ceil(maxVal / 4);
+    axisMax = step * 4;
+    axisTicks = [0, step, step * 2, step * 3, axisMax];
+  }
+
+  return {
+    metrics,
+    stageMetrics,
+    totalPc9,
+    fabricInhouse,
+    cuttingPending,
+    sewingPending,
+    readyToSend,
+    readyPct,
+    axisMax,
+    axisTicks,
+  };
 }
 
 export function reorderSampleItems(

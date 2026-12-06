@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
   Download,
   FileSpreadsheet,
   Plus,
   Search,
   Upload,
 } from 'lucide-react';
+import { auth, googleProvider } from './firebase';
 import type {
   BrandId,
   CategoryId,
@@ -26,6 +33,21 @@ import {
   reorderSampleItems,
 } from './utils/samplingDomain';
 import {
+  addTeammateToWorkspace,
+  batchCreateSamplesInCloud,
+  bulkUpdateSamplesProgressInCloud,
+  createSampleInCloud,
+  defaultWorkspaceIdForUser,
+  deleteSampleInCloud,
+  ensureUserWorkspace,
+  subscribeWorkspaceMeta,
+  subscribeWorkspaceSamples,
+  updateSampleProgressInCloud,
+  updateSamplesSortOrderInCloud,
+  updateWorkspaceActivityInCloud,
+  type CloudWorkspaceMeta,
+} from './utils/firestoreSync';
+import {
   downloadRequisitionTemplate,
   exportCategoryToExcel,
   parseExcelRequisitionFile,
@@ -42,7 +64,6 @@ import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 
 const STORAGE_KEY = 'dekko_sampling_tracker_v2';
 const USER_KEY = 'dekko_sampling_user';
-const SYNC_URL_KEY = 'dekko_sampling_sync_url';
 const THEME_KEY = 'dekko_sampling_theme';
 const CHANNEL_NAME = 'dekko_sampling_sync';
 
@@ -107,10 +128,19 @@ export default function App() {
   );
   const [currentUser, setCurrentUser] = useState<string>(initialUser.user);
   const [nameModalOpen, setNameModalOpen] = useState<boolean>(initialUser.shouldOpenGate);
-  const [syncUrl, setSyncUrl] = useState<string>(
-    () => localStorage.getItem(SYNC_URL_KEY) || '',
-  );
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
+
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string>('');
+  const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMeta | null>(null);
+  const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
+
+  if (fatalCloudError) {
+    throw fatalCloudError;
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -142,6 +172,10 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const itemsRef = useRef<SampleItem[]>(items);
+  itemsRef.current = items;
+  const recentActivityRef = useRef<RecentActivity | null>(recentActivity);
+  recentActivityRef.current = recentActivity;
 
   const showToast = useCallback(
     (text: string, type: ToastMessage['type'] = 'info') => {
@@ -154,7 +188,7 @@ export default function App() {
     [],
   );
 
-  const persistAndBroadcast = useCallback(
+  const persistLocal = useCallback(
     (nextItems: SampleItem[], nextActivity: RecentActivity | null) => {
       const payload: PersistedState = {
         items: nextItems,
@@ -172,48 +206,118 @@ export default function App() {
           // Ignore closed channel
         }
       }
-      if (syncUrl) {
-        const isFirebase = syncUrl.includes('firebaseio.com');
-        fetch(syncUrl, {
-          method: isFirebase ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).catch(() => {
-          // Remote endpoint unreachable; local state remains authoritative
-        });
-      }
     },
-    [syncUrl],
+    [],
   );
 
   const commitState = useCallback(
     (
       updater: (prev: SampleItem[]) => SampleItem[],
       activityText?: string,
-    ) => {
+    ): { nextItems: SampleItem[]; nextActivity: RecentActivity | null } => {
       const actor = currentUser || 'Team';
       const nextActivity: RecentActivity | null = activityText
         ? { text: activityText, user: actor, time: new Date().toISOString() }
         : recentActivity;
 
-      setItems((prev) => {
-        const nextItems = updater(prev);
-        persistAndBroadcast(nextItems, nextActivity);
-        return nextItems;
-      });
+      const nextItems = updater(itemsRef.current);
+      setItems(nextItems);
+      persistLocal(nextItems, nextActivity);
       if (activityText && nextActivity) {
         setRecentActivity(nextActivity);
       }
+      return { nextItems, nextActivity };
     },
-    [currentUser, persistAndBroadcast, recentActivity],
+    [currentUser, persistLocal, recentActivity],
   );
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        const resolvedName =
+          localStorage.getItem(USER_KEY)?.trim() ||
+          user.displayName?.trim() ||
+          user.email?.split('@')[0] ||
+          'Team';
+        setCurrentUser(resolvedName);
+        localStorage.setItem(USER_KEY, resolvedName);
+        setNameModalOpen(false);
+      } else {
+        setWorkspaceId('');
+        setWorkspaceMeta(null);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    let active = true;
+
+    const connectWorkspace = async () => {
+      try {
+        const result = await ensureUserWorkspace(firebaseUser, currentUser);
+        if (!active) return;
+        setWorkspaceId(result.workspaceId);
+
+        if (result.isNewWorkspace && itemsRef.current.length > 0) {
+          await batchCreateSamplesInCloud(
+            result.workspaceId,
+            firebaseUser.uid,
+            itemsRef.current,
+            500000,
+            true,
+          );
+        }
+      } catch (err) {
+        if (!active) return;
+        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+
+    void connectWorkspace();
+    return () => {
+      active = false;
+    };
+  }, [authReady, firebaseUser, currentUser]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !workspaceId) return;
+
+    const unsubMeta = subscribeWorkspaceMeta(
+      workspaceId,
+      (meta) => {
+        setWorkspaceMeta(meta);
+        if (meta.recentActivity) {
+          setRecentActivity(meta.recentActivity);
+        }
+      },
+      (err) => setFatalCloudError(err),
+    );
+
+    const unsubSamples = subscribeWorkspaceSamples(
+      workspaceId,
+      (cloudItems) => {
+        setItems(cloudItems);
+        persistLocal(cloudItems, recentActivityRef.current);
+      },
+      (err) => setFatalCloudError(err),
+    );
+
+    return () => {
+      unsubMeta();
+      unsubSamples();
+    };
+  }, [authReady, firebaseUser, workspaceId, persistLocal]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel(CHANNEL_NAME);
     channelRef.current = channel;
     channel.onmessage = (event) => {
-      if (event.data?.type === 'sync' && event.data.payload?.items) {
+      if (!firebaseUser && event.data?.type === 'sync' && event.data.payload?.items) {
         setItems(event.data.payload.items);
         setRecentActivity(event.data.payload.recentActivity ?? null);
       }
@@ -222,32 +326,103 @@ export default function App() {
       channel.close();
       channelRef.current = null;
     };
-  }, []);
+  }, [firebaseUser]);
 
-  useEffect(() => {
-    if (!syncUrl) return;
-    let active = true;
-    const pull = async () => {
-      try {
-        const res = await fetch(syncUrl, { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as Partial<PersistedState>;
-        if (active && Array.isArray(data?.items)) {
-          setItems(data.items);
-          setRecentActivity(data.recentActivity ?? null);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const isCloudLive = Boolean(firebaseUser && workspaceId);
+
+  const runCloudWrite = useCallback(
+    (task: () => Promise<void>) => {
+      if (!isCloudLive) return;
+      void task().catch((err) => {
+        const wrapped = err instanceof Error ? err : new Error(String(err));
+        const lower = wrapped.message.toLowerCase();
+        if (lower.includes('permission') || lower.includes('quota') || lower.includes('resource-exhausted')) {
+          setFatalCloudError(wrapped);
+        } else {
+          showToast('Cloud sync failed. Changes kept locally.', 'error');
         }
-      } catch {
-        // Silent background pull retry
+      });
+    },
+    [isCloudLive, showToast],
+  );
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Connected to Firebase Firestore', 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Sign-in cancelled.';
+      if (!message.includes('popup-closed-by-user')) {
+        showToast('Unable to complete Google sign-in.', 'error');
       }
-    };
-    pull();
-    const timer = window.setInterval(pull, 15000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [syncUrl]);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setAuthBusy(true);
+    try {
+      await signOut(auth);
+      setWorkspaceId('');
+      setWorkspaceMeta(null);
+      showToast('Signed out of Firebase. Switched to local mode.', 'info');
+    } catch {
+      showToast('Unable to sign out right now.', 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePushLocalToCloud = async () => {
+    if (!firebaseUser || !workspaceId) return;
+    setSyncBusy(true);
+    try {
+      const seedSource = items.length > 0 ? items : createSeedItems();
+      await batchCreateSamplesInCloud(
+        workspaceId,
+        firebaseUser.uid,
+        seedSource,
+        500000,
+        workspaceMeta?.ownerId === firebaseUser.uid,
+      );
+      showToast(`Synced ${seedSource.length} samples to Firebase`, 'success');
+    } catch (err) {
+      setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleSwitchWorkspace = async (nextWorkspaceId: string) => {
+    if (!firebaseUser) return;
+    setSyncBusy(true);
+    try {
+      const result = await ensureUserWorkspace(firebaseUser, currentUser, nextWorkspaceId);
+      setWorkspaceId(result.workspaceId);
+      showToast(`Connected to workspace ${result.workspaceId}`, 'success');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleResetPersonalWorkspace = async () => {
+    if (!firebaseUser) return;
+    const personalId = defaultWorkspaceIdForUser(firebaseUser.uid);
+    await handleSwitchWorkspace(personalId);
+  };
+
+  const handleAddTeammate = async (teammateUid: string, teammateName: string) => {
+    if (!firebaseUser || !workspaceId) return;
+    setSyncBusy(true);
+    try {
+      await addTeammateToWorkspace(workspaceId, firebaseUser.uid, teammateUid, teammateName);
+      showToast(`Added ${teammateName} to this workspace`, 'success');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const brandConfig = BRANDS[activeBrand];
   const activeCategoryConfig =
@@ -332,26 +507,31 @@ export default function App() {
     const timestamp = nowLocalInput();
     const actor = currentUser || 'Team';
 
-    commitState(
-      (prev) =>
-        prev.map((item) => {
-          if (item.id !== itemId) return item;
-          return {
-            ...item,
-            lastUpdatedBy: actor,
-            lastUpdatedAt: timestamp,
-            stages: {
-              ...item.stages,
-              [stageId]: {
-                checked,
-                date: checked ? item.stages[stageId]?.date || timestamp : '',
-                updatedBy: checked ? actor : '',
-              },
-            },
-          };
-        }),
+    const updatedItem: SampleItem = {
+      ...target,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+      stages: {
+        ...target.stages,
+        [stageId]: {
+          checked,
+          date: checked ? target.stages[stageId]?.date || timestamp : '',
+          updatedBy: checked ? actor : '',
+        },
+      },
+    };
+
+    const { nextActivity } = commitState(
+      (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
       `${actor} ${checked ? 'completed' : 'unchecked'} "${stageLabel}" on ${target.pc9}`,
     );
+
+    runCloudWrite(async () => {
+      await updateSampleProgressInCloud(workspaceId, updatedItem);
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
 
     showToast(
       `${target.pc9}: ${stageLabel} ${checked ? 'marked done' : 'reopened'}`,
@@ -364,30 +544,34 @@ export default function App() {
     stageId: string,
     dateValue: string,
   ) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
     const actor = currentUser || 'Team';
-    commitState((prev) =>
-      prev.map((item) => {
-        if (item.id !== itemId) return item;
-        const current = item.stages[stageId] || {
-          checked: true,
-          date: '',
+    const current = target.stages[stageId] || {
+      checked: true,
+      date: '',
+      updatedBy: actor,
+    };
+
+    const updatedItem: SampleItem = {
+      ...target,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: nowLocalInput(),
+      stages: {
+        ...target.stages,
+        [stageId]: {
+          ...current,
+          date: dateValue,
           updatedBy: actor,
-        };
-        return {
-          ...item,
-          lastUpdatedBy: actor,
-          lastUpdatedAt: nowLocalInput(),
-          stages: {
-            ...item.stages,
-            [stageId]: {
-              ...current,
-              date: dateValue,
-              updatedBy: actor,
-            },
-          },
-        };
-      }),
-    );
+        },
+      },
+    };
+
+    commitState((prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)));
+
+    runCloudWrite(async () => {
+      await updateSampleProgressInCloud(workspaceId, updatedItem);
+    });
   };
 
   const handleSaveAwb = (itemId: string, awbValue: string) => {
@@ -397,27 +581,32 @@ export default function App() {
     const timestamp = nowLocalInput();
     const hasAwb = Boolean(awbValue);
 
-    commitState(
-      (prev) =>
-        prev.map((item) => {
-          if (item.id !== itemId) return item;
-          return {
-            ...item,
-            awbNumber: awbValue,
-            lastUpdatedBy: actor,
-            lastUpdatedAt: timestamp,
-            stages: {
-              ...item.stages,
-              awb: {
-                checked: hasAwb ? true : Boolean(item.stages.awb?.checked),
-                date: hasAwb ? item.stages.awb?.date || timestamp : item.stages.awb?.date || '',
-                updatedBy: actor,
-              },
-            },
-          };
-        }),
+    const updatedItem: SampleItem = {
+      ...target,
+      awbNumber: awbValue,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+      stages: {
+        ...target.stages,
+        awb: {
+          checked: hasAwb ? true : Boolean(target.stages.awb?.checked),
+          date: hasAwb ? target.stages.awb?.date || timestamp : target.stages.awb?.date || '',
+          updatedBy: actor,
+        },
+      },
+    };
+
+    const { nextActivity } = commitState(
+      (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
       `${actor} saved AWB ${awbValue || '(cleared)'} for ${target.pc9}`,
     );
+
+    runCloudWrite(async () => {
+      await updateSampleProgressInCloud(workspaceId, updatedItem);
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
 
     showToast(
       hasAwb ? `Saved AWB ${awbValue} on ${target.pc9}` : `Cleared AWB on ${target.pc9}`,
@@ -437,11 +626,12 @@ export default function App() {
     const timestamp = nowLocalInput();
     const actor = currentUser || 'Team';
 
-    commitState(
+    const changedItems: SampleItem[] = [];
+    const { nextActivity } = commitState(
       (prev) =>
         prev.map((item) => {
           if (!idSet.has(item.id)) return item;
-          return {
+          const updated: SampleItem = {
             ...item,
             lastUpdatedBy: actor,
             lastUpdatedAt: timestamp,
@@ -454,9 +644,18 @@ export default function App() {
               },
             },
           };
+          changedItems.push(updated);
+          return updated;
         }),
       `${actor} bulk-completed "${stageLabel}" on ${idsToUpdate.length} samples`,
     );
+
+    runCloudWrite(async () => {
+      await bulkUpdateSamplesProgressInCloud(workspaceId, changedItems);
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
 
     setSelectedIds(new Set());
     showToast(`Marked "${stageLabel}" done on ${idsToUpdate.length} samples`, 'success');
@@ -488,10 +687,20 @@ export default function App() {
       lastUpdatedAt: timestamp,
     };
 
-    commitState(
+    const { nextActivity } = commitState(
       (prev) => [newItem, ...prev],
       `${actor} added sample ${payload.pc9}`,
     );
+
+    if (firebaseUser && workspaceId) {
+      const sortOrder = Math.max(1, 500000 - Math.floor(Date.now() / 1000) % 400000);
+      runCloudWrite(async () => {
+        await createSampleInCloud(workspaceId, firebaseUser.uid, newItem, sortOrder);
+        if (nextActivity) {
+          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+      });
+    }
 
     setActiveBrand(payload.brand);
     setActiveCategory(payload.category);
@@ -507,10 +716,18 @@ export default function App() {
       return;
     }
     const actor = currentUser || 'Team';
-    commitState(
+    const { nextActivity } = commitState(
       (prev) => prev.filter((item) => item.id !== id),
       `${actor} removed sample ${target.pc9}`,
     );
+
+    runCloudWrite(async () => {
+      await deleteSampleInCloud(workspaceId, id);
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
+
     setSelectedIds((prev) => {
       const next = new Set(prev);
       next.delete(id);
@@ -539,10 +756,26 @@ export default function App() {
         return;
       }
 
-      commitState(
+      const { nextActivity } = commitState(
         (prev) => [...parsed.newItems, ...prev],
         `${actor} imported ${parsed.newItems.length} samples from ${file.name}`,
       );
+
+      if (firebaseUser && workspaceId) {
+        const startSort = Math.max(1, 400000 - parsed.newItems.length * 10);
+        runCloudWrite(async () => {
+          await batchCreateSamplesInCloud(
+            workspaceId,
+            firebaseUser.uid,
+            parsed.newItems,
+            startSort,
+            false,
+          );
+          if (nextActivity) {
+            await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+          }
+        });
+      }
 
       if (parsed.lastBrand && parsed.lastCategory) {
         setActiveBrand(parsed.lastBrand);
@@ -581,18 +814,6 @@ export default function App() {
     showToast('Downloaded sample requisition template', 'success');
   };
 
-  const handleSaveSyncUrl = (nextUrl: string) => {
-    setSyncUrl(nextUrl);
-    if (nextUrl) {
-      localStorage.setItem(SYNC_URL_KEY, nextUrl);
-      showToast('Cloud sync endpoint saved', 'success');
-    } else {
-      localStorage.removeItem(SYNC_URL_KEY);
-      showToast('Switched to local browser sync', 'info');
-    }
-    setSyncModalOpen(false);
-  };
-
   const handleDownloadBackup = () => {
     const blob = new Blob(
       [JSON.stringify({ items, recentActivity, exportedAt: new Date().toISOString() }, null, 2)],
@@ -613,7 +834,12 @@ export default function App() {
       setDragOverId(null);
       return;
     }
-    commitState((prev) => reorderSampleItems(prev, draggedId, targetId));
+    const { nextItems } = commitState((prev) =>
+      reorderSampleItems(prev, draggedId, targetId),
+    );
+    runCloudWrite(async () => {
+      await updateSamplesSortOrderInCloud(workspaceId, nextItems);
+    });
     setDraggedId(null);
     setDragOverId(null);
     showToast('Sample order updated', 'info');
@@ -622,13 +848,21 @@ export default function App() {
   const showGllDashboard =
     activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms';
 
+  const firebaseAccountSummary = firebaseUser
+    ? {
+        uid: firebaseUser.uid,
+        displayName: firebaseUser.displayName || currentUser || 'Team Member',
+        email: firebaseUser.email || '',
+      }
+    : null;
+
   return (
     <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-50 pb-24 md:pb-16">
       <TopBar
         activeBrand={activeBrand}
         items={items}
         currentUser={currentUser}
-        cloudConnected={Boolean(syncUrl)}
+        cloudConnected={isCloudLive}
         uploadOpen={uploadOpen}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -899,9 +1133,22 @@ export default function App() {
 
       <SyncSettingsModal
         isOpen={syncModalOpen}
-        syncUrl={syncUrl}
+        firebaseUser={firebaseAccountSummary}
+        authBusy={authBusy}
+        workspaceId={workspaceId}
+        isWorkspaceOwner={Boolean(
+          firebaseUser && (!workspaceMeta || workspaceMeta.ownerId === firebaseUser.uid),
+        )}
+        localSampleCount={items.length}
+        cloudSampleCount={isCloudLive ? items.length : 0}
+        syncBusy={syncBusy}
         onClose={() => setSyncModalOpen(false)}
-        onSaveUrl={handleSaveSyncUrl}
+        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignOut={handleGoogleSignOut}
+        onPushLocalToCloud={handlePushLocalToCloud}
+        onSwitchWorkspace={handleSwitchWorkspace}
+        onResetPersonalWorkspace={handleResetPersonalWorkspace}
+        onAddTeammate={handleAddTeammate}
         onDownloadBackup={handleDownloadBackup}
       />
 

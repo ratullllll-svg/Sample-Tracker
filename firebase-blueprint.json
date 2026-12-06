@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private preferences and default workspace binding for an authenticated team member.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "defaultWorkspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "defaultWorkspaceId", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Top-level Dekko Isho Group sampling workspace anchoring access control and recent team activity.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recentActivityText": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "recentActivityUser": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "recentActivityAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "ownerId", "recentActivityText", "recentActivityUser", "recentActivityAt", "seeded", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized team member entry inside a workspace subcollection.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"]
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "userId", "displayName", "role", "addedBy", "createdAt", "updatedAt"]
+    },
+    "SampleRecord": {
+      "title": "SampleRecord",
+      "description": "Garment sampling item tracked across Levi's, Orbico, or Liverpool stages.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brand": {
+          "type": "string",
+          "enum": ["levis", "orbico", "liverpool"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "proto", "gll_lf_ms", "cs_sms"]
+        },
+        "pc5": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "pc9": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "gender": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fabric": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "faCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sampleType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "qty": {
+          "type": "integer"
+        },
+        "deadline": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "merchandiser": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "awbNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "stages": {
+          "type": "object"
+        },
+        "lastUpdatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lastUpdatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "ownerId",
+        "brand",
+        "category",
+        "pc5",
+        "pc9",
+        "gender",
+        "color",
+        "fabric",
+        "faCode",
+        "sampleType",
+        "size",
+        "qty",
+        "deadline",
+        "merchandiser",
+        "awbNumber",
+        "sortOrder",
+        "stages",
+        "lastUpdatedBy",
+        "lastUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile and workspace pointer accessible only to the owning user."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Sampling workspace root document anchoring team access and recent activity."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Membership registry controlling editor/owner permissions inside a workspace."
+    },
+    "/workspaces/{workspaceId}/samples/{sampleId}": {
+      "schema": { "$ref": "#/entities/SampleRecord" },
+      "description": "Individual garment sample tracking records synced in real time across the team."
+    }
+  }
+}
