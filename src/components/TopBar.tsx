@@ -1,0 +1,188 @@
+import { Cloud, Moon, Sun, Upload, User } from 'lucide-react';
+import type { BrandId, SampleItem } from '../types/sampling';
+import { BRANDS, BRAND_ORDER } from '../utils/samplingDomain';
+
+interface TopBarProps {
+  activeBrand: BrandId;
+  items: SampleItem[];
+  currentUser: string;
+  cloudConnected: boolean;
+  uploadOpen: boolean;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onSelectBrand: (brand: BrandId) => void;
+  onOpenSync: () => void;
+  onOpenUserModal: () => void;
+  onToggleUpload: () => void;
+}
+
+export function TopBar({
+  activeBrand,
+  items,
+  currentUser,
+  cloudConnected,
+  uploadOpen,
+  theme,
+  onToggleTheme,
+  onSelectBrand,
+  onOpenSync,
+  onOpenUserModal,
+  onToggleUpload,
+}: TopBarProps) {
+  const countByBrand = (brandId: BrandId) =>
+    items.filter((item) => item.brand === brandId).length;
+
+  return (
+    <>
+      <header className="sticky top-0 z-30 liquid-bar border-b">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink">
+            <span className="inline-flex items-center justify-center rounded-lg bg-white/95 p-0.5 shadow-xs ring-1 ring-slate-900/5 shrink-0">
+              <img
+                src="/assets/dekko-logo.jpg"
+                alt="Dekko Isho Group logo"
+                referrerPolicy="no-referrer"
+                className="h-6 sm:h-8 w-auto object-contain rounded-md"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+            </span>
+            <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap truncate">
+              Dekko Isho Group
+            </span>
+          </div>
+
+          <nav
+            aria-label="Brand workspaces"
+            className="hidden md:flex items-center gap-1 liquid-segment p-1 rounded-full"
+          >
+            {BRAND_ORDER.map((brandId) => {
+              const brand = BRANDS[brandId];
+              const isActive = activeBrand === brandId;
+              const count = countByBrand(brandId);
+              return (
+                <button
+                  key={brandId}
+                  type="button"
+                  onClick={() => onSelectBrand(brandId)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`liquid-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
+                    isActive
+                      ? 'bg-white/95 dark:bg-white/15 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-900/5 dark:ring-white/20'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: brand.accent }}
+                    aria-hidden="true"
+                  />
+                  <span>{brand.name}</span>
+                  <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-300">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-pressed={theme === 'dark'}
+              className="liquid-btn inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/20 shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSync}
+              aria-label="Sync settings"
+              className={`liquid-btn inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 cursor-pointer ${
+                cloudConnected
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/15'
+                  : 'border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-white/15'
+              }`}
+            >
+              <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline">
+                {cloudConnected ? 'Cloud Sync' : 'Local Sync'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenUserModal}
+              aria-label={`Switch active user (${currentUser || 'Sign in'})`}
+              className="liquid-btn inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs font-medium border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <User className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
+              <span className="hidden xs:inline sm:inline max-w-[52px] sm:max-w-[92px] truncate">
+                {currentUser || 'Sign In'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleUpload}
+              aria-expanded={uploadOpen}
+              className="liquid-btn inline-flex items-center gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Upload Excel</span>
+              <span className="sm:hidden">Upload</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <nav
+        aria-label="Mobile brand navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 liquid-bar border-t px-3 py-1.5 grid grid-cols-3 gap-2"
+      >
+        {BRAND_ORDER.map((brandId) => {
+          const brand = BRANDS[brandId];
+          const isActive = activeBrand === brandId;
+          const count = countByBrand(brandId);
+          return (
+            <button
+              key={brandId}
+              type="button"
+              onClick={() => onSelectBrand(brandId)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`liquid-btn min-h-[44px] px-2 py-1.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                isActive
+                  ? 'bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 shadow-sm'
+                  : 'bg-white/60 dark:bg-white/10 text-slate-800 dark:text-slate-200 border border-slate-900/8 dark:border-white/10'
+              }`}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: isActive ? (theme === 'dark' ? brand.accent : '#FFFFFF') : brand.accent }}
+                aria-hidden="true"
+              />
+              <span>{brand.name}</span>
+              <span
+                className={`font-mono tabular-nums text-[11px] ${
+                  isActive
+                    ? 'text-slate-200 dark:text-slate-600'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+    </>
+  );
+}

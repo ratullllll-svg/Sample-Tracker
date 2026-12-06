@@ -1,0 +1,1846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Dekko Isho Group — Daily Sampling Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            surface: '#FFFFFF',
+            canvas: '#F8FAFC',
+            ink: '#0F172A',
+            muted: '#64748B',
+            line: '#E2E8F0'
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #F8FAFC; color: #0F172A; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .stage-check:checked + .stage-box {
+      background-color: #0F172A;
+      border-color: #0F172A;
+    }
+    .stage-check:checked + .stage-box svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .drop-active {
+      border-color: #0284C7 !important;
+      background-color: #F0F9FF !important;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-slide { animation: fadeSlide 0.2s ease-out; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-canvas text-ink antialiased pb-20 md:pb-8">
+
+  <!-- Name Entry Gate Modal -->
+  <div id="nameGateModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/35 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl p-6 sm:p-8 animate-fade-slide">
+      <div class="flex items-center gap-3 mb-5">
+        <img src="data:image/png;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QCMRXhpZgAATU0AKgAAAAgABQESAAMAAAABAAEAAAEaAAUAAAABAAAASgEbAAUAAAABAAAAUgEoAAMAAAABAAIAAIdpAAQAAAABAAAAWgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAAXagAwAEAAAAAQAAAUEAAAAA/+0AOFBob3Rvc2hvcCAzLjAAOEJJTQQEAAAAAAAAOEJJTQQlAAAAAAAQ1B2M2Y8AsgTpgAmY7PhCfv/AABEIAUEBdgMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAAAAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2wBDAAEBAQEBAQIBAQICAgICAgMCAgICAwQDAwMDAwQFBAQEBAQEBQUFBQUFBQUGBgYGBgYHBwcHBwgICAgICAgICAj/2wBDAQEBAQICAgMCAgMIBQUFCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAj/3QAEABj/2gAMAwEAAhEDEQA/AP7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDwb4V/8lR+J3/Y0ad/6YdNr3mvBvhX/wAlR+J3/Y0ad/6YdNr3mvYzz+NH/BT/APTcTxcg/gS/x1f/AE5M/9D+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA8G+Ff/JUfid/2NGnf+mHTa95rwb4V/8AJUfid/2NGnf+mHTa95r2M8/jR/wU/wD03E8XIP4Ev8dX/wBOTP/R/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPBvhX/yVH4nf9jRp3/ph02vea8G+Ff/ACVH4nf9jRp3/ph02vea9jPP40f8FP8A9NxPFyD+BL/HV/8ATkz/0v7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDwb4V/8lR+J3/Y0ad/6YdNr3mvBvhX/wAlR+J3/Y0ad/6YdNr3mvYzz+NH/BT/APTcTxcg/gS/x1f/AE5M/9P+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA8G+Ff/JUfid/2NGnf+mHTa95rwb4V/8AJUfid/2NGnf+mHTa95r2M8/jR/wU/wD03E8XIP4Ev8dX/wBOTP/U/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPBvhX/yVH4nf9jRp3/ph02vea8G+Ff/ACVH4nf9jRp3/ph02vea9jPP40f8FP8A9NxPFyD+BL/HV/8ATkz/1f7+KKKKACiiigAoor5N+LH7TTaP4vPwV+Bumf8ACYePJrWadrGGRV07SFTC+dqtxuURqpOfJDCR8BCY2liLelleU18ZU9lQjeyu3sklu5N6JLu2keXm+dYbA0va4mVruySTbk3tGMVdyb6JJs+mtf8AEXh/wnpE3iDxTfWemWFsFa4vtQmS3t4gzBVLyyFUXLEAZPJIHevke5/bR8N+KryXRv2ffDHif4hXSu1st9pNqbPRI7tMkwXGp3YSOI7QHDhHQhl2k5r80Pi58efhzpfxRHg3XbbW/wBqL4z2rtN/wrzwWrHwn4XIuILS4W9dElgt0hlYxSyzxyNuWP7VFCWEta8f7J3/AAVl/ay02Bfj78TNE+BnhkW8a2vgb4XwNLdwLFm2a2uJ7e4jURyQguAuoXUQLKPJXG1fUqVcpwfuJPEzW9m4U1/7fL1vT/U+cwOYYvMG5SrfV6afwwiq1d995RoU5L+WpUd1qm2ml9bfEv8Aaq+Pvga4hPjnUPgX8Lpp7ZrqPw98RvFDS6rLCrMvnx/ZGijeNirKoQMdykdeK+K/+Hwdsbn7LY/En4PXdy7FIrSLw543JdvRCtllvbrmvafh3/wQa/YB8HpP/wAJpZeLPHDzEFH8Ta3PD5B4z5Q0hdP6n/npvPPWvqrwn/wS+/4J9+C9Nj0rR/hP4Rmij+62rWzapMc/3pr5p5W/4ExrJ8UVNoYKjFduVv8AFyb+9t+Z9dg8nyeMZRxNPGVpWVp/XKdDXrejHB1ory5avn1svjTwP/wVC/aHuIp7vWfhD4h8UWTkNYat4X8PeI7GzmjP8Smewu2cE9CVj+nevsZP+CkH7OOj2UsnxOXxV4NvIdhOl69oN9JeOjgYkjhsIrpimSRyFbgkqBzXN+MP+CRv/BOXxxeR32s/C3RreSMYUaNd6hpCfimn3NujH3INeb+Lf+CX/iDS9Jm0r9nz40/EPw7YyCK2h8K+N/s3j7wpaWUOCtva6TrKnyirKpjlM7PHyB1GKjnWEre7jMEl/epScX84ycoO3ZKN+sru68POliaVaFXKqE1BW5qc68Kt0rX5ZPD0JQlLX3pTqpNpqHLHlf0v4C/4KI/sN/EnRxrfhz4p+DYIjO1uIdd1CPRLouuOlrqf2a4wc8N5e09icV9kQTw3MKXNs6yRyKHjkQhlZWGQQRwQRyDX8qnxT8BftBfsaarF4t/ad+C/gzxl4Ls8RXmtaNZjxV4btraQLuCQapFNrOjbS0kk9z5jQyXDIFUqqqftz9mr9mn9hn9ozwmvjj9jDxT41+EXiG4je91rT/APim5jMkiPgfaLe5e4gurKKYjZ5CxoQwR/LYmNefGZHJUnisFUVamt9OWcb/zwu7eqcodFK+h+icO8XcBZtiP7PxFbE5ZiekK0IYinL/DVh9Xm0l1WHcn/ACRiuZ/upRX5dT67/wAFMf2Y92peLoPD37QHhO33TX11oNonhrxpDFs82aWPT0LafdJAkbpDbQE3VxI6AFecfXv7N37VHwT/AGrfBQ8Z/B3V47toY4f7X0W52w6rpE8u8fZ9QtNxeGQPHIgPMchRjE8iAMfAjVTdnoz6biPwyx2BwjzPD1aeKwqaTrUZOUIt/Cpxko1KTl9lVacHLWydmfRFFFFaH50FFFfyV/8AByd/yUn4V/8AYD1n/wBKLagD+tSiv88n4I/8EuP24/2jPhhpnxl+D3gyPVvDmsfaf7O1BtZ0q1Mv2S4ktZv3NzdxSrtmhdfmQZxkZBBOx4x/Za/4KX/8E87Nvihe6T438A2k8IjvvEHhTVVltUiE8SJHqF1o1zNFEkkzxKiXLKsr4ChiDgA/0HqK/l2/4J0/8F3dW8UeKdN+Cv7b8tjG+ozm1074jQxxWUK3Er5hj1a3iVIIomLGMXcKxxxYTzownm3Cf1E0AFFfxT/8HD//ACfLov8A2TbS/wD04ajXyZ4D/wCCQX/BQn4meB9G+I/gvwHHeaN4g0q01vSbs67o0Jnsr6FZ4JPLlvVkTfG6ttdVYZwQDkUAf6BdFfwP/wDDkv8A4KX/APRO4v8AwodC/wDk6v7ZP2U/BPib4Z/su/Db4ceNLYWes+H/AAD4f0TVrQSRzCC9sdOggnj8yJmjfZIjLuRmU4yCRg0Ae+UV/nHf8FDf+T6/i9/2UTXf/SySv9HGgAor+R//AILJf8FZ7rx5d6r+yB+zHqXl+HojJp3jjxVYyfPqzjKTaXZyKeLJeVuZVObo5iUi3Dm5+n/+CPP/AASPm+EY079rH9qTTdviuSNbvwf4Rvo+dDRhlL+/jYcagw5hgI/0RTukH2khbUA/pBor+ev/AIOOP+TTfBX/AGUSH/0231b/APwbof8AJkvin/sqmpf+mjSaAP31or4E/wCCiH7eHgf9g/4IzeNNRNrf+KtWEtl4O8PSvzeXiqMzTIrK/wBkttytOykdVjDK8iGv5KP2L/2RPjt/wVn/AGntW+I/xd1jVG0U366l4+8ZyKpnbcAI9PsAymFZ3jVY4UCeTaQKG8sqkcMgB/elRXmHgPwH8KP2c/hRZ+B/A9npvhbwj4W0xxDCHEFpZ2kAaWaaaaVskk75Z55XLu5eSR2ZmY/yTf8ABQ7/AILk/FP4teIdS+Fv7H2oXfhTwZbzfZv+EttRJa67rAjzumhkO2TT7Z2wYlQLdFVDSPH5j26gH9afxJ+OvwQ+DTWqfF/xl4V8KNeq7WY8SataaYZxGQHMX2qWPeFLAHbnGRnrUfw3+PfwL+Mk9za/CHxp4T8Vy2aLJdx+G9Xs9TaBGOFaQWsshQE8AtjJr+KT4Kf8EUP+Cgf7RGmz+O/EOm6f4OW8ZrtJviLeXFnf3skkrrKz2sMF3eRSblLMbqKIuGDLuBzVj41/8EOP2+/gboKeMdE07RfGsduslzcx+A72e6vrQQ7SrC1u7ezuJ3cn5FtUmfKnKjjIB/dZRX8Y/wDwTv8A+C3Xxe+DHi2w+GP7X2q6h4s8EXMhtX8RahvvNd0SSSQsLiSf5p762VmYTRyb51TBhYiIW8v9keha7onijRLPxN4ZvLXUdN1G1ivtP1CxlS4trq2uEEkU0MsZZJI5EYMjqSrKQQSDQBq0UUUAFFFFAHg3wr/5Kj8Tv+xo07/0w6bXvNfMnwS1e51D40fGSwmVAlh4z0m3hKg7ir+GdImJbJOTucjjHGPrX03XoZnioVqinDZRgvnGEYv8UyY5FiMu/wBnxKXNL94rO/u1f3sPnyTV10eh/9b+/iiiigAoor8nf+Cin7XPj/wjdWf7Kf7M1jNrvxF8Wxm0S00x1N1bpMhYRBtypbFosyz3MzIttbfvMhpI3T1MoyuWLrezUlFJXlJ7Rit2/wBEtW7JJtpHgcS8RUcrwksVWTlqlGK1lKT2jFd3+Cu3omyL9tH9vnwh4H0TVfDPhvxHH4f0q0aXTtY8WWmLjUru8QIH0jwzaK6veak3mIkkqkRWgkV5JIsrKv5Y/s2+Hf2lf+Cl4f4W/CRNR+Df7OGmXb23iK50ybHiHxRvg8q5gvb8Kv2u5u0dxLEEWytopFWSOcxQpJ2Gk/sDv44+Pum/swX2uanrfjuz8M2snxm+IekosWj+DvDd4skkfhXw1E6Yt7jVBI3nXMyieeF55nWRLq/gr+lD4c/DnwP8I/A2l/DX4babbaRoWjWi2Wm6dagiOKJeeSxLO7MSzyOzPI5LuzMxJvNM69tD6lhE4UIu9vtTa+1N9X2Xwx2V3dv6/K/DSlleX0c84rj7XMMVFSpUP+XdChLWM6vWUqmkqdLSMopVa/tITp01xvwF/Z6+DX7Mfw9g+FvwN0Gz0DRoZWuHgtQzS3Fw4VXuLmeQtLPMyqqmSVmbaqqCFVQPZ6KK8dJLRHmxgoq0VZeQUUUUygooooAK/IL48/8ABNlPAfiyT9o79gox+DPF1h5V8/gzTBBZaHqktuhjZrOIhYLG8mhxGwOLK5CiO4RPMkuV/X2iu3LsxrYStHEUJWkvyejTWzTWjT0a0Z4fEHDmEzOh7DFwut01pKL6Si1qpJ6po+Nv2QP2vvDn7TnhibT9TgOieM9G32/iPw3cpJbzRSwSeTNLFDNiVUWYGOWKQebbS/upc/I8nCftQfsk67qfjM/tafspyweHfjHpFl5QlyE03xZZRBd2k61DuSOZJkRY452ZJI2SI+YvkxNFN+1B+znrGmeLv+Gv/wBndJLP4haHbiTU9OtoTNa+J7KFBG0F1bJh3ukgXy4pYiJZIwsJ3Mlq9t9W/Bn4t+Ffjj8NtL+Jng+Tda6jAGkhbPmW1wnyzW8mQPmicFc4wwwykqyk+xnmX0K1GOYYSHLCTtKO/JPeye/LJXcL66Si2+W77/C3xBzjh/MXhqtVSrRi9WlyYii2lKNSG0ltGrB6XcZK14285/ZP/aY8PftVfCaP4habpt9oOq2N/caB4r8L6qpW90TW7EhbuxnDKhJQkMjFUYoyl0jfdGn0vX5VfFDT4/2Sf+Cg3hT43aKv2Xwh8dHi+HvjiNVcwx+LLZGfw/ehQ7sZrtd9ptSNIY1WSaVi8hav1Vr5anJu6e6P1fxL4cwWFr4bMspi1hcZD2tNN3dN8zjUotvVulUjKKb96VP2dRpc6Cv5K/8Ag5O/5KT8K/8AsB6z/wClFtX9alfyV/8AByd/yUn4V/8AYD1n/wBKLatD81P2G/4Ip/8AKMv4af8Acxf+pBqNfqXJHHLG0UqhlYFWVhkEHggjuDX5af8ABFP/AJRl/DT/ALmL/wBSDUa/U6gD+Ir/AILdfsF+Ef2UvjJpXxZ+DmnRaZ4N8d/aWbSbNXFtpWs2xV7iGFRGI4La4SRZbeEOdrLOqJHDHGg/oX/4Iw/tLeJ/2lv2HtJvfHM11ea14P1S58E3+pXbI0l6tjFDcWkxK8kraXMMLu+Xkkjd2LFiT80f8HF//Jkvhb/sqmm/+mjVq+Zf+DaU6j/Z3xlEvn/ZPP8ACpgDbvJ87bqnm7P4d+3y9+Ocbc9qAPjb/g4f/wCT5dF/7Jtpf/pw1Gv6sf2F/wDkyX4O/wDZLPCf/potq/lO/wCDh/8A5Pl0X/sm2l/+nDUa+cfh58M/+CyF/wCANDvvhg3xz/4RqbR7KXw7/ZGr6rFY/wBmPAhtPsqR3CosHklPLVQFCYAAFAH981Ffwk/8Ko/4Lk/3/wBoP/wdax/8k1/dtQB/nHf8FDf+T6/i9/2UTXf/AEskr+hr/gsd/wAFarLwHZaz+x7+zJfpP4gnjl0vxz4qtGDR6TGwKT6ZZODhr5hlLmUcWozEubkubX+eX/gob/yfX8Xv+yia7/6WSVR+Gllpf7JX7YumWf7ZfgW51u28I+IgPGHgzUGXzJtqkrJyxhu0Vnjuo0ZzbXiBVZzBKWIB+6f/AARN/wCCXF3c3ek/tsftC6d5dvH5eo/DvQL6P5pmxuh1meNx8qDh7EEZY4uBhRCz/wBVlcB8LPin8Pfjb8PdJ+K3wq1W11vw/rloLzTNSsyTHLGSVZWVgHjkjdWjlikVZIpFaN1V1ZR39AH89f8Awccf8mm+Cv8AsokP/ptvq+YP+CVH7Z3wv/Yd/wCCXfjP4s/ETdeXUnxV1Sy8O+H7eQR3OragdG0pkgRiG8qJcbppirCJASFdykb/AE//AMHHH/Jpvgr/ALKJD/6bb6v5K7r4f/FUfBaw+KlxZ6jJ4IbxRf8Ah+0vw5ksYNcW0tbm5hZASIZ5rZoGUsqmdIiFL+Q+wA+/vhp8M/2uf+C0f7Xd94j8Q3vBML+IfELwv/Y3hXRd7/Z7S1g3/wDXRbS0WTzbiXzJZZP+Pm5X+3v9nX9nj4W/ss/CPSvgr8H7E2Wj6VFjfMQ91eXD8zXd1KAvmTzN8zsFVRwqKiKqL+R3/BBj9pD4DeOP2Zh+z54K0/T/AA94x8LPLqPiLTYWPm6ytw6p/bQMhMkpb91BPyRAViQBImgSv3goA/A7/g4D/ad8Q/B/9mjRPgd4RmurS8+JV/d2+o3ludg/sXSVhe8tt6srq1xLcW6MACrwiaN+Hwfiz/ggZ+wP4V8ard/tqfF7Svtq6Tq39nfD20v43FuLy0Aa51YRyRBJzDIyw2kqyMsU8c5KiaKJ08o/4OOl1v8A4am8DtP5v9mnwAotCc+X9pGo3f2jb23bPJ3e232r9zv+CKmP+HZfw0x/1MP/AKkGo0AfqbRRRQB/LX/wX0/YJ8M6d4ei/be+FlgLS6F/DpvxAtbSNEgmW7by7XVWxt2y+eUt5yAxlMsTYUpIz+1f8G8f7TeseP8A4JeJv2aPFM4lk8C3cOp+HWkeMSHStXeVprdI1RXZLa7R5DI7uf8ASljG1EQV+g3/AAV7HhY/8E4fij/wmPmfZP7KsfJ8rdn7d/aVr9hzt52/a/K3dsZzxmv54P8Ag3Q/5Pa8U/8AZLNS/wDTvpNAH9odFFFABRRRQB8n/AT/AJLt8cf+x60b/wBRPRa+sK+T/gJ/yXb44/8AY9aN/wConotfWFTHY+049/36l/15w3/qPSP/1/7+KKKyPEHiDQvCegX3irxReWunaZplnNqGo6heyrDb2trboZJpppHIVI40UszMQFAJJwKBSkkrs+Ov25f2xNL/AGSfh9YPpUFtqXjDxTdyaX4R0e6bETyQoHur64RWSR7WyjIeREZWldooA8ZlEieG3On+G/8Agn1+zZ4u/a3+KEX9tfErWbH7Zqk10IvNn1nU5FNvpFqtuSiQfa3XzzBkyBGl/wBXHFHF8QfszeF/En7Zf7cmhftgfE63vbU65Z3Pi3whod8k1nNpHgLRrw23h/MbO6m41DUFa9uVVpInRklgkEczIPuv45pL+0Z/wUL+HPwA/wBb4a+FemH4xeKPLcvFLrhkaz0C1keEB7e5tmL3ixySBZ4XbMbKoJ+lx9Z4TK6WHhpLEe/L/Cm404/hKb73g94ox8B8jw/E3FFbN83hfBYFSny3teFOKnNp9J1m4UIP7Dm09HJnu37C37OOofs7fBGJPHmy58feLb2fxj8RtX2oJbvX9Ucz3CMYpJIdttvEC+QVhco0qorSvn7Moor5iEVFJI+m4p4lxecZjiM0x0r1K0nJ20Svsor7MYq0YxWkYpRVkkFFFFUeAFFFFABRRRQAUUUUAFfB2k2kf7M37VL6PEzQeDPizLLd2wkdjBp/i2L55EDSyLHEuoRk7FAeSWYJHGqxx4r7xr5m/a++Gd98UPgJrVh4fNzHrmjoviTw5cWEckt5FqWl5niFqInRxPMoeBGUllMm4BiAD9Jwvi6ccQ8NiJWp1lyS8rvSX/bkrS9E11PlOL8FUlhli8NG9Wg+eC6uy96H/b8bx7XafRHjv/BT34bXXxH/AGIfHMujTR2er+F9PTxzo2qEET2Nz4dkXUHltpFKvFO1vFNCkikFfMPYnP1v8IfiJZfF74T+F/izplvLZ23ijw7pviK3tJyGkgj1K2juUjcrwWQSBSRxkcVwPhbV/Cn7V/7M6XGqRq+meN/Ctxpur2tu7AIb2B7S+t1kIVv3chki3YHK5FfP3/BK3x1q3xE/4J+fDHX9aCLNb6LPoSCPgeRol7caZbn6mG2Qt75r53F4Wph8TOhVVpRumuzi7M/oDB46nmfh7DEU3zRw2Ki4v+7i6Lkrd0/qt/7vT4mfoHX8lf8Awcnf8lJ+Ff8A2A9Z/wDSi2r+tSv5K/8Ag5O/5KT8K/8AsB6z/wClFtUn5UfsN/wRT/5Rl/DT/uYv/Ug1Gv1LlljhjaaZlREUszMcBQOSST0Ar/PX+B//AAVQ/bd/Zy+E2m/BP4P+K7bSvD2jrdDTbZtI026khN5cS3Up825t5HYmaZ2G8kDOMYAFTeNv2vv+ClH7fNo/wsv9c8b+OreO2aW88N+EdKEcc8HmI268s9EtoluESREKmdHCNgrgmgD62/4Le/t6+Dv2rPjBpHwj+DGpJqng7wL9pE2rWhb7Lqmt3LBJ5YHEjR3FtbRxrFbzhF3O87RtJC8bt/QV/wAEWf2bvE37OH7DekxeNop7XV/GeqXHji70+5VBJZxX0UNvZxEozH57S2hnZXw8bytG6qykV+aH/BOL/ghPr3h3xZp3xr/bitrApp8hutM+HMcsd6sl1FKRFLq80Je3khXaJVtYnlWXcgncKstvJ/UpQB/FP/wcP/8AJ8ui/wDZNtL/APThqNf1Y/sL/wDJkvwd/wCyWeE//TRbV/Kd/wAHD/8AyfLov/ZNtL/9OGo18veAP+Cxf/BQD4Y+BNE+GvgzxhZW2j+HtIs9D0q2fRNMlaKzsIVt4EMklszuVjRQWYljjJJNAH9/NFfwZ/8AD8P/AIKSf9DtYf8Agg0n/wCRa/rZ/wCCZHxx+JP7SP7D/gj40fF6+j1HxFrP9sf2hexW8Nqsn2TV7y0ixFAiRrthhRflUZxk5JJoA/iB/wCChv8AyfX8Xv8Asomu/wDpZJX9a3/BXD/gmKv7bHgmH4pfCQW9t8SvDVk8VlDMUih1+wUmT+z5ZmwIp0Ys1pK7CMOzRy7UkE0H8lP/AAUN/wCT6/i9/wBlE13/ANLJK/0caAP4WP8Aglb/AMFEPEH7AfxjvPhN8bRqlt4A1jUntPEumzwSm50DVYyIDfi1I80NGUEV5Cq+a0aghHkiSNv7ktC13RPFGiWfibwzeWuo6bqNrFfafqFjKlxbXVtcIJIpoZYyySRyIwZHUlWUggkGv52f+CzX/BKe5+MFvqH7Xn7OFlv8U2dr5/jHwxbJ82s20C831mqjJvoUH72H/l5jUGPE6bLn4O/4Iu/8FQLD9njW4v2W/wBoTVfsvgXVrpm8N63fP/o/h/UbhyzRTOxxDYXUjFmf/VwTMZX2xyTSIAfox/wccf8AJpvgr/sokP8A6bb6uZ/4IVfCjwB8c/8Agm58QfhJ8UtNg1bQNe+I+q2Oo2NwMhkOk6QyOh6pLE6rJFIpDxyKroQygjpv+Djj/k03wV/2USH/ANNt9W//AMG6H/Jkvin/ALKpqX/po0mgD+dn9qT9m/8AaM/4JUftXWWpeF9R1HTms72TWPh744slAj1C0T5HByGiMsaSeRfWkilSr4dHt5o2k/si/wCCd/7dngn9u/4Gw+ONNNrZeKdJWGx8Z+H4WINlfOp2yxI7M/2W52M9uxLdGjLM8b169+17+yt8Of2yfgVq3wQ+I8apHeL9p0nVREss+lalErC3vYASp3RlirqGXzImeMkK5r+GAN+1r/wSQ/a/PXRvE+hnGPnm0fxHolw//bP7Vp935f8AsSRSp/yxuoP3QB/SJ/wcD/sx+I/i9+zZoXxz8IxXV3dfDa/u5tTsrcbh/Y2rrCl1c7FUuxtpba3Y4IVIWlkfhMj47/4IEft5+FvCUF5+xT8WdTe0bUtVOqfD66vpXa3NzdAC60lXkkKQGWRRPaxJGqyzSXALebJGkn9B/wCy/wDtIfB79un9ni0+JfhSOzvtL1qzk0vxH4evvLuvsV08QW8029idQrgK+PnQLNE6uF2OK/l4/wCCif8AwRB+K3wb8Taj8VP2QdMvvFfgm4mS4TwvY+be6/ozTPtaGKHDS31qjFfKkQvcIjYmRhE9y4B/ZlRX8KfwX/4Le/8ABQD4B6PL4H8Q6hpPjIWmLSIfECynur+zaFmDq9zbXFpcyuWOHN08zjaACuCKm+NP/BdT9vf4yeGG8IaPfeHvBMdwksF1d+CLGe2vp45l2bVuby5vJYGXOUktjDKrch6AP0f/AOC/f7dnh6Xw1B+xD8NL5bm9nvLfVvH1xayRvFBDat5tppjjDEytMEupQCjReVEPm8xgnq3/AAbwfsy6v4E+C/if9pvxRDHG/jm7h0nw4rxxmUaXpEky3FwsqyMwS5u3aMxOiMDaB/mV0I/O3/gnj/wRT+Mvx58aWvxR/a80rVvCfgiCT7a+kapvtdd16ZZmU27QMVubKBijNNNMI5XQr9nUiXz4v7LtC0LRPC+iWfhnwzZ2unabp1rFY6fp9jElvbWttboI4oYYowqRxxooVEUBVUAAACgDVooooAKKKKAPk/4Cf8l2+OP/AGPWjf8AqJ6LX1hXyf8AAT/ku3xx/wCx60b/ANRPRa+sKmOx9px7/v1L/rzhv/Uekf/Q/v4r8wv+CqOseIvE/wAHfCv7Kngi6vLTVvjT480nwFc3WlNK1/Y6C8hu9Zv44ISrTQQ20Pl3aMyx+RM/mMEJB/T2vy//AGirB/E3/BUL9nG0iIX/AIRrw58Q/EEpPV0vbC108KPozA1nV+Gx4HE13g5Ul/y8cYP0nJRl/wCStnrX7PHhnSNL/ae+KcOhWdtb6R4c07wn4R8NQ2iLHbafY22nGSawtkTCxxRuUJjUAKcDAxXl/wCwWyePvj5+0l8fLpfs97qPxY/4V5JZRtuhW28DWUVlbXCkjd5lwtwzyDJUEAKABk+zfsj/API1/F77Rn7R/wALS1LduznyfJg8nrzjGcdsdK8i/wCCRd9c+JP2FPDXxE1gpLrHirW/E3iLXr0KFe81C41u9SSeQj7zssark9lA6AV9PxppmEaf8kKa/wDAacI3+e/zP0vwZj9X4Bz/ADCK1rVqdF90qtevibeieFiu6tG2lz9LaKKK+cPkwooooAKKKKACiiigAooooAKKKKAPgT9hW7bwpL8R/wBn+S3vrOPwT45vRo9nebj5Giak7yaeEZvmZZBFJOCSSRKGzzXBf8Eb/wDlG/8ADn/uP/8Ap+1CuHh+JGs/A/8Abb/aD8X+Inkm0OD4dRePDaRffaDQNKsIwF687vtWPdq+i/8Agmh4Bh+G37Bfwt8OwSGRbnwtBr5Y9m1131Rl/wCAtdFR9K+j4wftMdTxP/P2nGT/AMTjHmfzmpM+m8LavsfDXNcJJNcuPowh2caMMcrL/DCrS+/Q+5aKK/nx/wCC1n7ev7T37G/jXwFo37P2u22kW+u6XqVzqST6dZ3xkktpYUjIN1FIVwHbhcZ7184fMn9B1FfBv/BMj44/En9pH9h/wR8afi7ex6j4i1n+2P7QvIreK1WT7Jq95aRYigVI12wwovyqM4yeSTXzT/wVE/4KuaD+wfHY/DT4f6ZbeIviHq9mNSis9Q81dM0qwZnSO5vDEUeZ5ZI2WO2ikRtqtJJJGBEswB+xFFfwY2X/AAUv/wCCtH7SevSaJ8OPE/i7WLq286//ALK8CaFB5sEDHksum2ZnaJOADMz47nJJPqXwV/4Ls/t4fBzxibT41TWPjrTreRLS/wBE1ywt9JvoBASsiw3VjBC8c5xtZrmK4Ax9zdk0Af2+UV4N+zV+0n8J/wBrL4QaZ8bPg3fNeaTqSlJYLhRFeWF3Hjz7O8hDN5VxCSAwDMjKVkjZ4nR2/mh/4Kb/APBVT9tv9m79uDxv8FvhF4os9O8O6N/Y/wDZ9nLpGn3TR/a9Is7uXMs8DyNummdvmY4zgcACgD+teivOvg/4g1Xxb8JfC3irXZBLfan4d03ULyVVVA89xbRySMFUBVyzE4AAHavRaACiv5mP+Cx//BR/9rn9kX9qPSPhn8B/EVrpOjXfgex1qe2n0uxvWa7mvr6F38y5hkcApBGNoOBjIGSa/e79lfxz4k+J/wCzD8OPiV4znW51jxD4C8P65qtykaRLLeX+nwXE7iOMKiBpHYhVAUZwABQB7zRXAfFL4pfD34J/D3Vvir8VtWtdE8PaJam81PU7wkRxRghVAVQzySSOyxxRRq0ksjLHGrOyqf5Vv2tv+Dhj4neItSvfCn7Hui2vh3SQGhi8V+I4EvNXmP7thNb2ZZrS2AYSJtnW63oVbET5UAH9dFFfwg2P/BRT/gsT4t0WX42aL4h8c3uh6Wp+1a5p3hm1bRIFTqZzDp/2LjbyZB656mvoD9mv/g4K/al+H2sQad+0bY6X4/0WS5LXl5Bbw6RrUMb7R+4e0SOzdYgGYRvbBpCdpmQYIAP7PqK+f/2Zf2nfg9+1x8JrH4x/BXUhfaZd/ubq2mAjvdOvFVWls72EM3lTxbhkAsjqVkjZ4nR2+gKACiiigDyT4kfAH4EfGS5tr34veCfCXiuazRo7OXxJo9nqbwI5yyxtdRSFASMkLjNQfDn9nb9n74PajNrHwk8C+DvC13cxiG4uvDmi2WmzSxg5CO9tFGzKD2JxXsVFABRRRQAUUUUAFFFFAHyf8BP+S7fHH/setG/9RPRa+sK+T/gJ/wAl2+OP/Y9aN/6iei19YVMdj7Tj3/fqX/XnDf8AqPSP/9H+/ivy7/aba70L/gpr+zHrNj5qR6zp/wARNA1KXGIjFFpMF5bxM2MbmlQsoJydvHQ1+olfmh/wVY8H6/cfs16d8d/B9k+p6x8GfG+hfF2z0tSqLew6BOTewzSH5khW0lmncplv3QABPByrfDfseDxNF/U5VIr4HGfyhJSa+aTR7F8DppbD9rH41eHjtit2m8L6raQHgu1zpzJcSqOpBeNQx6A/WvFP+CN//KN/4c/9x/8A9P2oV6APGXh67/a4+G/xj8J3Q1HQPil8OLrSdIuYQ0UZS22a1b3bhwCRPBKERSA4yc9xXDf8EspbTw98FfGvwL0iLZpnwu+MHjHwDo8jyGSaaytr77bHJKSB8+btkOOCFB6k19RxYuethMStqlKFv+3Eqb/Gm3/nufpXhXU5+A+JcBDWVHHYeo+3I1jGv/UqmklfTXSzR+mNFFFfOHyYUUUUAFFFFABRRRQAUUUUAFFFFAH8zH/BST9pG0+Gv7U3xg02xieZJPgna+BdThhKgtP4lju0jds4/wBWJreRupKpx2r+hr4K/Dpfg/8ABvwl8JVujfDwv4Z0vw6L0p5ZuBptrHbebsydu/y92MnGcZr+brVPhRF+1N/wVD8W+N9LWxn0LVvjJpvhK6sNZjEkUx+F9lpk+txSxYkDx3KB44lZdrkgNgFsf1JV9Dncb4fLqj60n+FasvySOfgfieFThnF5ZHSSzDEVJecHQwiotdtfbPTfm12QV/JX/wAHJ3/JSfhX/wBgPWf/AEotq/rUr+Sv/g5O/wCSk/Cv/sB6z/6UW1fPHQfsN/wRT/5Rl/DT/uYv/Ug1Gv5LP+Cteq+KNZ/4KL/FO88X2hsrtNct7SGEqV3WVrY28FjNg/8APa0SKXPfdnvX9af/AART/wCUZfw0/wC5i/8AUg1Gvjv/AIK4/wDBIbxN+1L4rf8AaX/ZpNu3jWW3htfEnhy/uFt4tZjtYhDb3FrPKRHDdxxpHC8crpDJEqsHjkjYTgH7a/APwF8JPhl8GPDPgr4Dw6dF4Qs9HtjoEmlPHLbXNpMglS6WaLKztc7vOefLGZ3MjMxYk+e/Hn9jD9l79pvxFoni346eDNI8Q6l4fuIptPvLpGSUxws7pbXDxMhuLQSOzm2mLwsxO5CGYH+Mj9nL/got+3h/wTSvpPgZrVhMNJsXeZvAXxA0+4iNibx45nmtGJgu7fzFVmjUO1qTNJN5Lu++v6GP2TP+C7n7K37QOqweDvi1bXHwx1y5ZxA+t3cd1ochDfIg1QJD5TsuWJuIIYgRtEjMQCAftRoOg6H4W0Oz8M+GLK003TdOtYrHT9PsIUt7a1toEEcUMMUYVI440AVEUBVAAAAFfwV/8FrP+UmnxL/7l3/1H9Or++qv4Ff+C1n/ACk0+Jf/AHLv/qP6dQB/cX+z3/yQPwP/ANiho3/pFFXr9fxPeDf+Dgn9sPwR4Q0rwXpXhf4aSWukabbaXbSXFhqhlaK1iWJGcrqiqWKqCSFAz0A6V0n/ABEYftpf9Cp8L/8AwX6t/wDLWgDN/wCDib/k+Hw//wBky0z/ANOep1/VR+wv/wAmS/B3/slnhP8A9NFtX8E/7aH7ZvxO/bn+K1n8Xvivp+g6bqVjoUHh+KDw9DcQWxt7eee4VmW5uLlzIXuHBIcDAX5QQSf72P2F/wDkyX4O/wDZLPCf/potqAP5M/8AguT+21q3x/8A2kLr9nrwrdyL4O+G9/Lp0kMUsoiv/EMYMd9czRMkY3Wjl7OHIfbtmkjk2XBUftR/wS5/4JDeAP2Y/CWnfGP9ojSdO134mXi2+oQ2t8kd5Z+FzHIs8EdoGUxtqEbqjS3a5MUi+XbMEDyz/wA1H/BMbwdN8fP+Ckfw2tfGWoXMlzP4tl8X3t9L++mubvRYZ9a/el/vfaJbULIx5w5PJr/QioAK/NL9vb/gmF8AP22/C9/q9xptloPxAEEkml+M9PiWC4muVhSKGPVDGuby3CwxRjzA0kKAiFkywb9LaKAP8/b9iL9pv4sf8Ey/2yZdJ8dG/wBO0u21tvC3xP8ADUcizRTW9tK8Eku1PMjlmsXZp7aSI5cBo0kEU8m7/QGiliniWaFldHUMjqcqynkEEdQa/iK/4OBvAWgeD/294/EOjK63HirwNpGvasXcsGuoZbrS1KgnCj7PYwjA4yCepNf1W/8ABO3xC/if9hL4R6nJG0ZT4f6LYFWBBP2G1S13c8/P5W7PfORxQB9l0UUUAFFFFABRRRQAUUUUAFFFFAHyf8BP+S7fHH/setG/9RPRa+sK+T/gJ/yXb44/9j1o3/qJ6LX1hUx2PtOPf9+pf9ecN/6j0j//0v7+Ky9b0TRfE2i3nhvxJZ2uoadqFrLY39hfRJPbXNtOhjlhmikDJJHIjFXRgVZSQQQa1KKBNJqzP55PCI8YfAbwr4r/AGJNZa7v/EX7P+vWfxc+E11qBeQ654BF2WUXFw6w+adNE8sF0IhEm5FhgVliY19kfAXxRo3gX/goz498PabdCXQPjV4D8PfFXwjIga0sxNpsR069ijhkC+ZeXaMl5MUUSeWoMoyM16H/AMFB/wBlnxV8avCmi/Gf4G2mnzfFP4cXM2qeFIdTdkstZsblPK1XQb5dypJbala7osOyfNhPOhjkmevyh+H/AMZtW+Jf7Jfhb9pLwDbXj+Nv2a/E0viH+xbuaT+0ZvBl5ut9d0qSS4UIrxRJJDJKLf8Acw2qiJFMi5+hivrGUOC+LDS5vWnOyl/4BJL/AMD6m3gRiIYLizEcJ4uXLSzehLD05N2j7WEo1cOm3ov3kYQm76U4qT0ck/6bqK5jwV4y8NfEXwbpPxA8G3QvdI1zTbbWNKvAjxie0vIlmgk2SqrrvjYHa6qwzggHIrp6+eHiMPUpVJUqsXGUW001ZprRpp7NPdBRRRQYhRRRQAUUUUAFFFFABXBfFX4jaD8H/hf4k+LXilLmTTPC+g3/AIi1GOzVXuHttOt3uZVhV2RWkKRkIGZQWwCR1rva/n+/4L0/tDTWPwp8NfsXeA4n1TxL8R9Xs73UdItIhc3DaRYXSPbxCKMmdZbzUEiW3ManzPImQEHg51anLFyLo4DF4urSwWXw561aUadOPec2owTfRczV3sldvRHzf/wRHvbj4ofHa+8eeKJ7W91iHRNV8Qapqtm0x/tLWNXu4rq5u7oShALoR6n9klKIEP2ZdpcAOf6ka/IP/gk/+zynwV0PxgLiVL240++tvCVzfuyyySarYI1xrbxTiOMy2st9cH7O7r5hijQP8y1+vlfUcS03Slh8K96VOCfk2ueS+UptPzTOGnh8vp4rGLKajqYdVHCnN71IUUqEKr/6+xpKpbopJPVBX8lf/Byd/wAlJ+Ff/YD1n/0otq/rUr+Sv/g5O/5KT8K/+wHrP/pRbV82dZ+w3/BFP/lGX8NP+5i/9SDUa/U6vyx/4Ip/8oy/hp/3MX/qQajX5N/ta/8ABc39qT4NftbP8PtO8BW3hnQPBmuzWeveF/EBEmqa9bBpFWSS8VWjtEmt3iuLU2yyqH2yGa6gby2AP6Xvi58Dvg78e/DLeDvjR4Z0TxPpuJPKt9ZtI7nyHljaJpbd3UvBNsYhZYmSReqsDg1/G7/wWP8A+CaPw6/Yl1Tw58TvgU+qjwp4qvL6wu9J1GQXKaRfxYngiguWImkgmhZxGkokkT7OzPNJ5gCftN4b/wCDg/8AYW1jw5eavrdl460m9tIFkTSrnTLeaa8kK5aO1kgupIeDwGuHgB4PHOPwC/4Ksf8ABS20/b/8ZaBpPgHR73Q/BnhSO4k01NVZRqV/eXyxefPdxQyy28axCIRwRo0jKDI7SHzRHEAf0a/8EIvjR4w+L/7BtrpXjGQ3D+CfEt74L066lkklml0+2t7W9tlkaRmwIEvPs8SrhVhijUDjn+a3/gtZ/wApNPiX/wBy7/6j+nV/U9/wR0/Zg8V/stfsS6T4f8f215p/iDxRql14z1jSb5fLmsJL6OGC3t3jIV43FpbQNLHIA8crOjAFcD+WH/gtZ/yk0+Jf/cu/+o/p1AH9eHwM/Yo/Y01f4JeDtW1b4SfDG6urrwrpNxc3Nx4W0qSWWWS0iZ3d2tizMzElmJJJOTXqf/DC/wCxL/0R34Wf+EnpH/yNXpH7Pf8AyQPwP/2KGjf+kUVev0Afw5/8F4fhV8L/AIQfti6H4Y+EvhvQPC+mzfDvTr2XTvDun2+m2z3D6hqKNM0NskaGRlRFLkZIVRnAFf1y/sL/APJkvwd/7JZ4T/8ATRbV/Kv/AMHE3/J8Ph//ALJlpn/pz1Ov6qP2F/8AkyX4O/8AZLPCf/potqAP4XNI/wCEl/4Jxf8ABQ63XW21YH4afEFFu5LeIWt5qWiRT4kaKN2ChdR01yUBfa0cw+bac1/oX+GfEmgeMvDmn+L/AApdwahpeq2UGpabf2riSG5tbmMSwzRuOGSRGDKR1BBr8D/+C1f/AATI8QftH6RH+1B+z5pkd5400OwNv4k0KziP2zX9NgGYpbcJ/rr60XKrGQZLiHEaMXhhhl/GH/gnn/wVl+MP7Apn+C3xG0m68S+B4tQcP4fupGtdT0C4aY/bDYtKpADMXeWzlCo0w3K8DPM0gB/dTRX4b2H/AAcGfsG3nhm6164tvHtpdW7hItEuNJtze3Ix96J4ryS1AHT95cIfavyV/wCCgH/BdLxr+0T4Uvvg5+zPpV/4O8L6jHJa6vreqSRNrmp2k0Kq9sIoTJDYxlmlWTZNNJKgQh4gZI2APjf/AIKv/tDw/tf/ALeOu6h8OJG1rSdJNp4F8Jtp6LO19HZOwka3Nu8q3CXF/NcPbOh/eRPGQATiv7if2ZPhfqHwT/Zy8B/B/WDbNfeGPB+kaFqElmWaCS7srSOG4kjLBWKPKrMCVBIPIHSv5qf+CKf/AASy8T3/AIn0P9tv9oKzaw0vT2GpeAPDd7Apn1CcqfI1e5SVSYraEkS2QAEssoS4UpCkZuf6x6ACiiigAooooAKKKKACiiigAooooA+T/gJ/yXb44/8AY9aN/wConotfWFfJ/wABP+S7fHH/ALHrRv8A1E9Fr6wqY7H2nHv+/Uv+vOG/9R6R/9P+/iiiigAr8jP2lfgLP+yt8ZJv25vgFpKtp17JNL8V/C1mrLbX0NyAt1qvlIcKZEAa9O14/MSK8kQbLqST9c6K9PKMzlg68a0Y8y1TT2lFq0ovya07rdao8HiLIKeYYf2UpckotShNbwmtYyXo91s1dPRn4yfse/E7wf8AslfFOz/ZduNZsJfhR8R5rjxJ8AdceWUrBNcz51HwxczTOxS4guZQbdZMu7uUkla4lWBP2br8Z/2zv2T/AAr8O/BHiDWLbSZtT+E2rTjWvF3hvTdsV74Sv4FITxL4fkPFs9sCTMgxGIQ0cv8AohJtux/Yz/bxsbq80z9nf9o3XrG48RTSnT/BnjwA22m+M4Y2RI0/e7Ta6wnmRJcWUuHZ3jePesyZ6s3ySNCKxWElz4eW0usW/sTS+GS6dJLWPl+z1M7fG1KeNcOXN6Mb4qiv+X8Yr/faHWaklfEx1nTnerL3ZT5P1nooorwj82CiiigAooooAKKK4r4jfEfwJ8IvBGpfEn4marZaJoWkW5utR1PUJBHDDHkKMk8lnYqiIoLO7KqgswBGyZzjGLlJ2SMD43/GXwJ+z18JNf8AjV8TLn7JonhzTpNRvXUoJJNuFjghEjIrTzyskMKFhvkdVyCa/lO/Zrk+Jn7Tfx58R/8ABTL4uWQbWNV10eGfgr4YvHtZo5ddnxa2KwLPA0bW+hQyJMZ3hhSW9EbGVZhKDzH7Sn7Turf8FY/2jrHwxcXeq+HPgl4QuzeW9jAobUNVlBMQuY7U8Taldh/Isom3Lbo7O+2M3DN/RL+x7+zhf+Fo9M+JXjXRbTw1BpWknRvh94CtQXh8MaTKcyPLJIN8mpXeS11cP++cs/mnLmKL6DIcshpmmNj+4pv3U/8Al7NbRXeKfxvZLS6k0n6eOxeIyag1TvDH4um1RXXDYerFxni6i+xVrU26eEhL3nTnOu4qMqM19V/Af4Uaf8EPhFoXwv05xL/ZVkEuZxuxNdysZrmUbiSFeZ3ZVJ+VSF6CvXKKK8jGYypiK08RWleU2233bd2/vPEwOCpYahTw1CNowSil2SVkvuCvhL9sH/gnX+zt+3DrGh658cF1wz+H7a4tNP8A7IvRaL5d0yPJvBjk3HKDHTFfdtfk78ef+Cp+k+E/jvcfsu/sq/D/AF/4z+O9LkVfENn4euEs9K0rDmKaO51HyrkJLbytEk+6JYImk8t51mR4l5jqPvX9nP4AeAP2XPg1o3wJ+FwvRoWhfa/sI1Gb7Rcf6bdTXku+QKm797M+PlGBgds153+1H+xB+zJ+2No8WnfHnwzbald2kTR6brdq72eq2eVkVRFdwFZGjVpGkEEu+AyYZo2IFfLPwR/4KW+LPEfx20/9m79p74N+OPhZ4o1+5mt/C7ssniDStT+yxrJcFb22toRthDqZJYo5YIky800QFZP7an/BTPx5+y5+094f/Zb+GXwlv/iVrniLwrH4msY9L1hrO5fM18ksCWqafds/lRWLys4cfKT8o25IB81T/wDBuZ+xs1xG1t4u+JqRAjzUkvdKd2Hfaw0xQv4qa+xf2W/+CQn7FH7KfiGDxv4Z0S+8TeIbO5F1p2u+M549QnsnRkkja2gihgtI5InjDxzi389DnbIAcVc/Y9/4KRaX+0d8Tb/9nz4v+BvEPwo+JNlZNq0PhTxMWdb6wU482zuJIbV5XUfO0ZgXKZeNpFSQpzX7Q/8AwVK8N/D34y3n7M/7NPgPxN8ZPiJpbRtrejeGcwafpcZZEl+16gIrjY8LSxLIRC0Mbv5cs0cqsgAP1Wr8t/2jP+CQP7IX7Ufxl1n47fFFfE513Xfsn246dqQt7f8A0K1hs4tkZhfb+6hTPzHJye+K5T4Y/wDBVWW0+MGnfAv9sz4W+KfgtrniDUBpvha+1ab+1dE1SfMSGNNRjt7dN3mTRrujSWFdw8yWPIB+tfil+1Z/wrT9rj4W/ssf2D9t/wCFlWniC6/t37b5P9nf2HZPebfsvkP5/nbNmfNj2Zz83SgD6f8ACnhvTfBvhbTfCGjeZ9j0rT7fTbTzW3P5NrGsSbmwMnaoycDJrfr4E/4KMftx/wDDAPwS0v4x/wDCL/8ACW/2l4qtvDP9nf2l/Zfl/aLS7uvP877Ndbtv2Xbs2DO/O4bcHyL9tr/gpH44/ZX/AGgvC37OXwx+FWo/EvX/ABToEmu2dtpeqtZXGIpLgPFHAljdtIUjtpJWbK4UdOCaAPQv2tP+CXn7L/7aXxKtPit8aF8QnVbPRodBhOlX4tYfssE006ZQxPlt875OemBjivt/4Z/D/wAP/Cf4b+H/AIWeE/P/ALK8NaJY+H9M+0v5k32TToEtofMfA3PsjG5sDJ5wK/On9lT/AIKbR/G341xfsy/Hn4beKvhH8Qb7TrjWdF0XxETNbalZW4LFre4khtJWkKxzuALfytsEmJSylK/U2gAr4R/ao/4Jsfsf/thTz658WvC0UPiGaFoh4s0Fzp2rhikcSySyxjy7to44kSIXcc6xqMKoBNfd1FAH8/sn/BuZ+xsb1JIvF3xNW2CESRNe6U0jN2KyDTAFHqChz6ivsj9mb/gkH+w7+y/q1r4q8P8Ahy48T+ILG4NxZ6/40nXUri3cOkkTRW6Rw2MckLxhopkthMhziTmv06ooAKKKKACiiigAooooAKKKKACiiigAooooA+T/AICf8l2+OP8A2PWjf+onotfWFfJ/wE/5Lt8cf+x60b/1E9Fr6wqY7H2nHv8Av1L/AK84b/1HpH//1P7+KKKKACiiigAr8Ff23v8AgkYPENhP4y/ZHsdJdWa4utS+GmtTfZ9OmPlMUOhXRBGmz5/dJbsRZqrjyzahD5n71UV35fmeIws3PDzcW9H1TXZp3Ul5NNeR5mY5TTxLp1OaUKlN80KkJOFSnJbShONpRku6aP5v/wBlj/gqh8Qvg3dz/BH9q2y1651XSXhin0zxMBZeLNNg8otgi4WMarCYlWWOcv52zdNPM6um39UPh/8A8FKf2P8A4hada31r4mOnPdsVSDUbWYBCO73Fus1qB7+dj1xXu3x//Ze/Z+/al8Lp4P8Aj/4U0rxLZw7vskl4jR3lmXeN5DaXsDR3VsZDEgkMEqGRV2vuXIr8RPiz/wAEBLXR9Yn8bfshfFHX/CuoxW129lpviJTdqZ51ZFt01Sza3ubW18pvJbdDdSbMkl8kH1JZzgqv+9YHXvSnyfNxkqkflFRXocGV4HHxq1P7SzGck9VNUadV7PSVNVMK9Xbmqe1qS+J+yk2kfufa/tHfs9X0qQWfjvwbJJIQEjTWrIuxPYL5uc+1ehW3jLwheR+daarpsqH+KO5iYfmGNfzaaR+zN/wV6/Z6iGkj4c/AT40QTQQwwz3GnaVE9iIAQS01wmh3E8kuRveZpySoOQSxb2iy8MftWXulWo8ZfsNeGLrUkiAvLnRviLoul2ssuAGaO2VpTGpxwrSyEf3jk1KqZLJ/FWj/ANuRl+UonJnGYY7BpOlWpYhvpGnjItLzcsM4v/t2Uv1P3ZvfH/gTTVLahrekQAAkma8hQAL1PzOOneuEm/aS/Z2t2ZJvHvgxWTIZTrdjuBHbHm5zX4xa34b/AG6L+Ky0v4TfsafC3wtcm6H2nVPHHifSfE9msBUqcwWktpOCDg7g0vfCEnNcR4j/AOCT/wC3Z+0Zqtyvx1+IPwv+HujNKNQsNM+EvhqNHgnKlDbtMINNu3twrMSs17cAtg4+VSFGpky0vVl/27GP5tmeCqcQ4xRnh6VGEXq5TnKKSva7i1Grv0jSlJrVRcU2fpz8Xf8Agpl+yp8LvDl/qen64uu39p+7hsLJJIYZZWHy7r2dEtliBxvdXdguSqOw2n8nPE37OP7a3/BW7VrLxv8AGnUofDfwytNTXVfDXhiFZbXShHMsey4jlaJbrWZDaSAx3bJBAxaYW7wCSRK/TT9mn/gkh+xd+zPqx8V6ZoVz4u8QC5NzDr3jmWPVLiBsxOnkwiKK1Vo5IvMjm8g3CMzAS7SFH6Z1os2wFPXD4K771J8/z5Yxpx+UlNeulvZzjhGNWnQVfNJVKkXzSVKCpUbpqyXtPaVaqW/O/Ya2/dK138Ofsp/8E/8A4C/sn2dpe+FLM6jrttA0Q1q9XBiMkaJL9mgBKRbtp+djJPh3VpmViK+46KK8nMMzr4up7TET5mlZdkuiSWiS6JJJdEelSw8YSnO7cptylKTcpSk95TlJuUpPrKTcn1YUUUVwmxkeIJ9XtdAvrrw/Clxfx2c0llBIcJJcKhMaMcrwzYB5H1Ffiv8A8ECtB+HQ/Yqu/H/h6c3/AIp1/wAYam3jrULlA139vt2X7NbPcMvmSxraSRXChmYLJcykEFmr9v6/E/x5/wAE2/2jPgT+0Bq37RH/AATP8caH4OHiy9gufF/w88XQzSeHLp1leeaSFoYrl41kkwqQpDHJAss4guYonWBQDyX9tL9tL/grF+wr8LbD4t/Fuw/Z31HTdR1+Dw5BD4cg8S3FytzcW9xcqzrc3NsgjCWzgkOW3FflIJI8t/4KE6h8etI/4LV/CXVf2ZNM0PWPG0HwqlbRtP8AEjvHp0oZvEKXPnNHLAw227SsmJB84XqOD9HeJ/8AgnP+2d+2h8SNN1P/AIKQfELwtceAtB1eLWLD4a/DKK7h0+8lEDRSLNd3MVtdRDIX947XUvly3CQSWu8PX078TP2M/if4z/4Ki/Dz9tnS7/QY/CvhLwPc+GdR0+4nuF1aS6mTV1V4Ilt2gaIG/iyWnRvlf5eF3AHwH/wTr0L4u/tpft3+Lf2zv2rr/wAPaZ4y+Dpn+GVl8P8Aw2pVtKutl1bzz3D+bOHtiZr5ImM85nnaUq8cVvEj+i/8G+MOna1+yt40+JWotLfeKdd+Jmof8JNrl+ok1C8lis7OeNZ7pi006q1zLKDK2RLPMQMsxb7QvP2Rvij4O/4KLw/tifB3UtFt/DPizwwPD3xT8P6lPeJdXs9mmyxv7JVSa3M0ax28ZVvJCRxybSzXDsvzt8T/APgnP+0h8JP2j9f/AGpf+Cc/xA0vwpqHjXUYb7xt4G8ZRTXHh/UpvOe5uZ/NjjuZU82U8IsKyxefceRdQxyCEAHbf8FwtC8L6x/wTd8bX/iGC1ludLvtCv8ARZbhVaS3vW1W2tmkgzyJGtpp4yV58t3HQmvm601rxZ4i/bJ/YR8RfECW7n12/wDhTrt5rU+oArcyX8/hQPctMGAIlaVmLggHcTkV6Jc/8E8v2wP2tvihpniv/gpH8QPDOo+D/DetQa5onwy+HNvMuiXNwihW+2y30EUzR4UoRL9plMc0yRTW4chvqn/goF+xHrv7WeleEfHXwq8Rx+EviP8ADbV5PEPgfXbmE3NmLlhHIba5i+ZRFLPb27GUxTFAhHlSK7IwB8M/8HF//Jkvhb/sqmm/+mjVq84/4KLa18dPDv8AwV9+Cusfs1aPpGv+Nofh9qf9i6Trs3kWM++PWFufNk82DbstjK6/vFy6qOeh9y1X/gn/APtyftdfEjwfJ/wUW8b+Br7wD4MlttUHg74exXYj1/VLYMvnaj9stoFQzKxWZo9yiIyRW8VuZnlH1P8AFj9jz4meO/8AgpZ8Lv2ydIvtCj8MeCfC2paJqthczXC6pLPeW2pQxtbxLbtCyBryMsXnQgBsA4AIB84/s/fsmftofGH9uXw/+3n+2za+DvCl74M8NXXhjw94X8Hzy3D3HnLeRia7aSS5jCBNRuCDHOHLIgMaqCX/AGxoooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5M+AUiP8ePjminlfHeihvbPhPRTX1nXyH+z5/yX/48/wDY+6J/6iOiV9eVENjoxOfVsxksRXSTilT0va1JKlF6t6uME5dG72SWi//V/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9b+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA+Q/2fP8Akv8A8ef+x90T/wBRHRK+vK+Q/wBnz/kv/wAef+x90T/1EdEr68qKe33nmZT/AApf4p/+lyP/1/7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5D/Z8/wCS/wDx5/7H3RP/AFEdEr68r5D/AGfP+S//AB5/7H3RP/UR0Svryop7feeZlP8ACl/in/6XI//Q/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9H+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA+Q/2fP8Akv8A8ef+x90T/wBRHRK+vK+Q/wBnz/kv/wAef+x90T/1EdEr68qKe33nmZT/AApf4p/+lyP/0v7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5D/Z8/wCS/wDx5/7H3RP/AFEdEr68r5D/AGfP+S//AB5/7H3RP/UR0Svryop7feeZlP8ACl/in/6XI//T/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9k=" alt="Dekko Isho Group" class="h-10 w-auto object-contain" />
+      </div>
+      <h2 class="text-lg font-semibold text-slate-900">Enter your name to continue</h2>
+      <p class="text-sm text-slate-500 mt-1 mb-5">Your name is shown briefly on any stage, date, or requisition update you make so your team stays in sync.</p>
+      <form id="nameGateForm" class="space-y-4">
+        <div>
+          <label for="userNameInput" class="block text-xs font-medium text-slate-600 mb-1.5">Team Member Name</label>
+          <input id="userNameInput" type="text" required maxlength="36" placeholder="e.g. Ratul, Rahat, Tania" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 focus:bg-white transition" />
+        </div>
+        <button type="submit" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-2 min-h-[44px]">
+          <span>Access Sampling Tracker</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Sync & Cloud Settings Modal -->
+  <div id="syncModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/35 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-xl p-6 animate-fade-slide max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-base font-semibold text-slate-900">Real-Time Team Sync</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Connect a cloud endpoint for cross-device sync or use local multi-tab sync.</p>
+        </div>
+        <button id="closeSyncModal" type="button" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="space-y-4 text-sm">
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-medium text-slate-700">Current Mode</span>
+            <span id="syncModeDetail" class="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Live Local + Multi-Tab</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-1.5">Changes save automatically in your browser and broadcast instantly to open tabs. To sync across phones &amp; PCs on Google Sites, paste a Firebase Realtime DB URL or Google Apps Script Web App URL below.</p>
+        </div>
+        <div>
+          <label for="cloudEndpointInput" class="block text-xs font-medium text-slate-700 mb-1.5">Cloud Sync Endpoint URL (Optional)</label>
+          <input id="cloudEndpointInput" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com/sampling.json" class="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          <p class="text-[11px] text-slate-400 mt-1">Supports Firebase Realtime Database JSON URLs or Google Apps Script Web App URLs (GET/POST).</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button id="saveCloudEndpointBtn" type="button" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-xl transition min-h-[40px]">Save &amp; Sync Now</button>
+          <button id="clearCloudEndpointBtn" type="button" class="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 text-xs font-medium rounded-xl transition min-h-[40px]">Disconnect</button>
+          <button id="exportJsonBtn" type="button" class="ml-auto px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-xl transition min-h-[40px]">Backup JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Sample Modal -->
+  <div id="addSampleModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/35 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-xl p-6 animate-fade-slide max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold text-slate-900">Add Sample Item</h3>
+        <button id="closeAddModal" type="button" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form id="addSampleForm" class="space-y-3.5 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Brand</label>
+            <select id="addBrand" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400">
+              <option value="levis">Levi’s</option>
+              <option value="orbico">Orbico</option>
+              <option value="liverpool">Liverpool</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Sub-Category</label>
+            <select id="addCategory" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">PC5 *</label>
+            <input id="addPc5" type="text" required placeholder="e.g. 0084U" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">PC9 *</label>
+            <input id="addPc9" type="text" required placeholder="e.g. 0084U-0016" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Color *</label>
+            <input id="addColor" type="text" required placeholder="e.g. C00987 BRIGHT WHITE" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">FA / Fabric Code *</label>
+            <input id="addFabric" type="text" required placeholder="e.g. FA160532" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Sample Type</label>
+            <input id="addSampleType" type="text" placeholder="e.g. Test Sample" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Copy Qty</label>
+            <input id="addQty" type="number" min="1" value="3" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Deadline</label>
+            <input id="addDeadline" type="date" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="cancelAddModal" type="button" class="px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition min-h-[40px]">Cancel</button>
+          <button type="submit" class="px-4 py-2 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition min-h-[40px]">Add Sample</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Minimal Header -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <img src="data:image/png;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QCMRXhpZgAATU0AKgAAAAgABQESAAMAAAABAAEAAAEaAAUAAAABAAAASgEbAAUAAAABAAAAUgEoAAMAAAABAAIAAIdpAAQAAAABAAAAWgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAAXagAwAEAAAAAQAAAUEAAAAA/+0AOFBob3Rvc2hvcCAzLjAAOEJJTQQEAAAAAAAAOEJJTQQlAAAAAAAQ1B2M2Y8AsgTpgAmY7PhCfv/AABEIAUEBdgMBIgACEQEDEQH/xAAfAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgv/xAC1EAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+fr/xAAfAQADAQEBAQEBAQEBAAAAAAAAAQIDBAUGBwgJCgv/xAC1EQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2wBDAAEBAQEBAQIBAQICAgICAgMCAgICAwQDAwMDAwQFBAQEBAQEBQUFBQUFBQUGBgYGBgYHBwcHBwgICAgICAgICAj/2wBDAQEBAQICAgMCAgMIBQUFCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAj/3QAEABj/2gAMAwEAAhEDEQA/AP7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDwb4V/8lR+J3/Y0ad/6YdNr3mvBvhX/wAlR+J3/Y0ad/6YdNr3mvYzz+NH/BT/APTcTxcg/gS/x1f/AE5M/9D+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA8G+Ff/JUfid/2NGnf+mHTa95rwb4V/8AJUfid/2NGnf+mHTa95r2M8/jR/wU/wD03E8XIP4Ev8dX/wBOTP/R/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPBvhX/yVH4nf9jRp3/ph02vea8G+Ff/ACVH4nf9jRp3/ph02vea9jPP40f8FP8A9NxPFyD+BL/HV/8ATkz/0v7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDwb4V/8lR+J3/Y0ad/6YdNr3mvBvhX/wAlR+J3/Y0ad/6YdNr3mvYzz+NH/BT/APTcTxcg/gS/x1f/AE5M/9P+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA8G+Ff/JUfid/2NGnf+mHTa95rwb4V/8AJUfid/2NGnf+mHTa95r2M8/jR/wU/wD03E8XIP4Ev8dX/wBOTP/U/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPBvhX/yVH4nf9jRp3/ph02vea8G+Ff/ACVH4nf9jRp3/ph02vea9jPP40f8FP8A9NxPFyD+BL/HV/8ATkz/1f7+KKKKACiiigAoor5N+LH7TTaP4vPwV+Bumf8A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toFQzKxWZo9yiIyRW8VuZnlH1P8AFj9jz4meO/8AgpZ8Lv2ydIvtCj8MeCfC2paJqthczXC6pLPeW2pQxtbxLbtCyBryMsXnQgBsA4AIB84/s/fsmftofGH9uXw/+3n+2za+DvCl74M8NXXhjw94X8Hzy3D3HnLeRia7aSS5jCBNRuCDHOHLIgMaqCX/AGxoooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5M+AUiP8ePjminlfHeihvbPhPRTX1nXyH+z5/yX/48/wDY+6J/6iOiV9eVENjoxOfVsxksRXSTilT0va1JKlF6t6uME5dG72SWi//V/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9b+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA+Q/2fP8Akv8A8ef+x90T/wBRHRK+vK+Q/wBnz/kv/wAef+x90T/1EdEr68qKe33nmZT/AApf4p/+lyP/1/7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5D/Z8/wCS/wDx5/7H3RP/AFEdEr68r5D/AGfP+S//AB5/7H3RP/UR0Svryop7feeZlP8ACl/in/6XI//Q/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9H+/iiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA+Q/2fP8Akv8A8ef+x90T/wBRHRK+vK+Q/wBnz/kv/wAef+x90T/1EdEr68qKe33nmZT/AApf4p/+lyP/0v7+KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD5D/Z8/wCS/wDx5/7H3RP/AFEdEr68r5D/AGfP+S//AB5/7H3RP/UR0Svryop7feeZlP8ACl/in/6XI//T/v4ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAPkP9nz/AJL/APHn/sfdE/8AUR0SvryvkP8AZ8/5L/8AHn/sfdE/9RHRK+vKint955mU/wAKX+Kf/pcj/9k=" alt="Dekko Isho Group" class="h-8 sm:h-9 w-auto object-contain shrink-0" />
+        <div class="hidden sm:block h-5 w-px bg-slate-200"></div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-semibold text-slate-900 truncate">Daily Sampling Tracker</h1>
+          <p class="text-[11px] text-slate-500 hidden sm:block">Levi’s · Orbico · Liverpool</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- Live Sync Status Pill -->
+        <button id="openSyncBtn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-slate-100 hover:bg-slate-200/70 text-slate-700 transition min-h-[36px]">
+          <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="syncLabel" class="hidden sm:inline">Live Sync</span>
+        </button>
+
+        <!-- Active User Pill (click to switch name) -->
+        <button id="switchUserBtn" type="button" title="Click to change your name" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-white border border-slate-200 hover:border-slate-300 text-slate-800 transition min-h-[36px]">
+          <i data-lucide="user" class="w-3.5 h-3.5 text-slate-500"></i>
+          <span id="activeUserLabel" class="max-w-[96px] truncate">Guest</span>
+        </button>
+
+        <!-- Upload Excel CTA -->
+        <button id="toggleUploadBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white transition min-h-[36px]">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Upload Excel</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Desktop Brand Navigation -->
+    <div class="hidden md:block border-t border-slate-100 bg-white">
+      <div class="max-w-7xl mx-auto px-6 flex items-center justify-between">
+        <nav id="desktopBrandNav" class="flex items-center gap-1 py-2" aria-label="Brands"></nav>
+        <div class="flex items-center gap-2">
+          <button id="downloadTemplateBtn" type="button" class="text-xs text-slate-500 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition inline-flex items-center gap-1.5">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+            <span>Template</span>
+          </button>
+          <button id="exportExcelBtn" type="button" class="text-xs text-slate-500 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition inline-flex items-center gap-1.5">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Export</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Collapsible Excel Dropzone & Auto-Sorter -->
+    <section id="uploadPanel" class="hidden bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm animate-fade-slide">
+      <div class="flex items-start justify-between gap-4 mb-3">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">Upload Sample Requisition (.xlsx / .csv)</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Automatically extracts Buyer, Sample Category, PC5, PC9, Color, FA/Fabric Code, and Deadline, and sorts each row into its brand &amp; sub-category.</p>
+        </div>
+        <button id="closeUploadPanel" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="dropZone" class="border-2 border-dashed border-slate-200 rounded-xl p-6 text-center cursor-pointer hover:border-slate-400 hover:bg-slate-50/60 transition">
+        <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        <div class="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-2.5">
+          <i data-lucide="file-up" class="w-5 h-5"></i>
+        </div>
+        <p class="text-sm font-medium text-slate-800">Drop your Excel requisition sheet here, or <span class="text-sky-600 underline underline-offset-2">browse</span></p>
+        <p class="text-xs text-slate-400 mt-1">Supports Dekko Isho Sample Requisition Format (.xlsx, .xls, .csv)</p>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
+        <span>Need a blank sheet? Download the standard requisition template.</span>
+        <button id="downloadTemplateBtnMobile" type="button" class="text-sky-600 hover:text-sky-700 font-medium inline-flex items-center gap-1">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Download Template (.xlsx)</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Sub-Category Pills + Search & Quick Actions -->
+    <section class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div id="categoryTabs" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 lg:pb-0"></div>
+
+      <div class="flex items-center gap-2">
+        <div class="relative flex-1 sm:w-64">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+          <input id="searchInput" type="search" placeholder="Search PC5, PC9, Color, FA..." class="w-full pl-9 pr-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400 min-h-[40px]" />
+        </div>
+        <select id="statusFilter" class="px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400 min-h-[40px]">
+          <option value="all">All Status</option>
+          <option value="in_progress">In Progress</option>
+          <option value="completed">Completed</option>
+          <option value="pending">Not Started</option>
+        </select>
+        <button id="selectAllToggleBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl transition min-h-[40px] shrink-0">
+          <i data-lucide="check-square" class="w-4 h-4 text-slate-500"></i>
+          <span>All</span>
+        </button>
+        <button id="openAddModalBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-xl transition min-h-[40px] shrink-0">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Add</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Individual Summary Dashboard (Rendered ONLY for Levi's -> GLL, LF & MS Sampling) -->
+    <section id="gllSummaryContainer" class="hidden"></section>
+
+    <!-- Recent Activity Strip (Shows who updated what shortly) -->
+    <div id="recentActivityBar" class="hidden items-center justify-between gap-2 px-3.5 py-2 bg-white border border-slate-200/80 rounded-xl text-xs text-slate-600">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0"></span>
+        <span id="recentActivityText" class="truncate"></span>
+      </div>
+      <span id="recentActivityTime" class="text-[11px] text-slate-400 shrink-0"></span>
+    </div>
+
+    <!-- Bulk Selection & Stage Update Bar -->
+    <section id="bulkActionBar" class="hidden bg-white border border-slate-300 rounded-2xl p-3 sm:px-4 shadow-sm animate-fade-slide">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2">
+          <span id="bulkSelectedCount" class="text-xs font-semibold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg">0 selected</span>
+          <button id="bulkSelectAllBtn" type="button" class="px-2.5 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg transition min-h-[34px]">All</button>
+          <button id="bulkClearBtn" type="button" class="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition min-h-[34px]">Clear</button>
+        </div>
+        <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+          <select id="bulkStageSelect" class="flex-1 sm:w-48 px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400 min-h-[36px]"></select>
+          <button id="bulkApplyBtn" type="button" class="px-3.5 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition min-h-[36px] inline-flex items-center gap-1.5 shrink-0">
+            <i data-lucide="check" class="w-3.5 h-3.5"></i>
+            <span>Mark Done</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sample Items List (Responsive Cards & Expandable Stage Tracker) -->
+    <section id="samplesContainer" class="space-y-3"></section>
+
+  </main>
+
+  <!-- Mobile Bottom Brand Navigation -->
+  <nav id="mobileBrandNav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around" aria-label="Mobile Brands"></nav>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="fixed bottom-20 md:bottom-6 right-4 z-50 space-y-2 pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. DOMAIN CONFIGURATION (Brands, Categories, Stages)
+      // =========================================================
+      const BRANDS = {
+        levis: {
+          id: 'levis',
+          name: 'Levi’s',
+          accent: '#E11D48',
+          categories: [
+            { id: 'general', name: 'General Sampling', desc: 'Sealer, Fit, FT/FDU, Test & Development' },
+            { id: 'proto', name: 'Proto', desc: 'On-Site Proto & First Proto' },
+            { id: 'gll_lf_ms', name: 'GLL, LF & MS Sampling', desc: 'Individual Summary Dashboard' }
+          ]
+        },
+        orbico: {
+          id: 'orbico',
+          name: 'Orbico',
+          accent: '#0284C7',
+          categories: [
+            { id: 'general', name: 'General Sampling', desc: 'Test Sample & Development Sample' },
+            { id: 'proto', name: 'Proto', desc: 'Proto Sampling' },
+            { id: 'cs_sms', name: 'CS/SMS Sampling', desc: 'CS & SMS Sampling' }
+          ]
+        },
+        liverpool: {
+          id: 'liverpool',
+          name: 'Liverpool',
+          accent: '#059669',
+          categories: [
+            { id: 'general', name: 'General Sampling', desc: 'Test Sample & Development Sample' },
+            { id: 'proto', name: 'Proto', desc: 'Proto Sampling' },
+            { id: 'cs_sms', name: 'CS/SMS Sampling', desc: 'CS & SMS Sampling' }
+          ]
+        }
+      };
+
+      // 15 stages for Levi's Proto & Levi's GLL, LF & MS Sampling
+      const STAGES_EXTENDED = [
+        { id: 'fabric_inhouse', label: 'Fabric In-House' },
+        { id: 'shrinkage_done', label: 'Shrinkage Done' },
+        { id: 'cutting_status', label: 'Cutting Status' },
+        { id: 'sewing_input', label: 'Sewing Input' },
+        { id: 'sewing_output', label: 'Sewing Output' },
+        { id: 'wash_sent', label: 'Wash Sent' },
+        { id: 'wash_completed', label: 'Wash Completed' },
+        { id: 'wash_received', label: 'Wash Received' },
+        { id: 'in_finishing', label: 'In Finishing' },
+        { id: 'ready_for_review', label: 'Ready for Review' },
+        { id: 'fit_review_status', label: 'Fit Review Status' },
+        { id: 'finish_review_status', label: 'Finish Review Status' },
+        { id: 'ready_to_send', label: 'Ready to Send' },
+        { id: 'sending_date', label: 'Sending Date' },
+        { id: 'awb', label: 'AWB', isAwb: true }
+      ];
+
+      // 13 stages for Levi's General Sampling & all Orbico / Liverpool categories
+      const STAGES_STANDARD = [
+        { id: 'fabric_inhouse', label: 'Fabric In-House' },
+        { id: 'shrinkage_done', label: 'Shrinkage Done' },
+        { id: 'cutting_status', label: 'Cutting Status' },
+        { id: 'sewing_input', label: 'Sewing Input' },
+        { id: 'sewing_output', label: 'Sewing Output' },
+        { id: 'wash_sent', label: 'Wash Sent' },
+        { id: 'wash_completed', label: 'Wash Completed' },
+        { id: 'wash_received', label: 'Wash Received' },
+        { id: 'in_finishing', label: 'In Finishing' },
+        { id: 'ready_for_review', label: 'Ready for Review' },
+        { id: 'ready_to_send', label: 'Ready to Send' },
+        { id: 'sending_date', label: 'Sending Date' },
+        { id: 'awb', label: 'AWB', isAwb: true }
+      ];
+
+      function getStagesFor(brandId, categoryId) {
+        if (brandId === 'levis' && (categoryId === 'proto' || categoryId === 'gll_lf_ms')) {
+          return STAGES_EXTENDED;
+        }
+        return STAGES_STANDARD;
+      }
+
+      // =========================================================
+      // 2. INITIAL REALISTIC SEED DATA (Includes uploaded Excel rows)
+      // =========================================================
+      function nowLocalInput() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function shortTimeNow() {
+        const d = new Date();
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+
+      function createSeedItems() {
+        const makeStages = (doneKeys, by = 'Ratul', dt = '2026-12-04T10:30') => {
+          const obj = {};
+          doneKeys.forEach(k => {
+            obj[k] = { checked: true, date: dt, updatedBy: by };
+          });
+          return obj;
+        };
+
+        return [
+          // Exact 5 rows from uploaded H127 00A9S-0002 Sealer Sample Requisition Form
+          {
+            id: 'item-1',
+            brand: 'levis',
+            category: 'general',
+            pc5: '0084U',
+            pc9: '0084U-0016',
+            gender: "Women's",
+            color: 'DA0GMB Sandra Stripe CLOUD DANCER Stripe ST0087_WT_H127',
+            fabric: 'FA160532 Y/D PLAINWEAVE LINEN/ECOVERO/CTTN 4.1OZ',
+            faCode: 'FA160532',
+            sampleType: 'Test Sample',
+            size: 'As per TP',
+            qty: 3,
+            deadline: '2026-12-14',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status'], 'Ratul', '2026-12-03T14:15'),
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 03, 14:15'
+          },
+          {
+            id: 'item-2',
+            brand: 'levis',
+            category: 'general',
+            pc5: '0084V',
+            pc9: '0084V-0033',
+            gender: "Women's",
+            color: 'C00987 BRIGHT WHITE',
+            fabric: 'FA160530 P/D PLAINWEAVE ECOVERO/CTTN/LINEN 4.1OZ',
+            faCode: 'FA160530',
+            sampleType: 'Test Sample',
+            size: 'As per TP',
+            qty: 5,
+            deadline: '2026-12-14',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done'], 'Ratul', '2026-12-03T16:40'),
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 03, 16:40'
+          },
+          {
+            id: 'item-3',
+            brand: 'levis',
+            category: 'general',
+            pc5: '0084V',
+            pc9: '0084V-0035',
+            gender: "Women's",
+            color: 'DA0GLV Britta Stripe V2 FLAN Stripe ST1275_WT_H127',
+            fabric: 'FA160532 Y/D PLAINWEAVE LINEN/ECOVERO/CTTN 4.1OZ',
+            faCode: 'FA160532',
+            sampleType: 'Test Sample',
+            size: 'As per TP',
+            qty: 3,
+            deadline: '2026-12-14',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse'], 'Tania', '2026-12-04T09:20'),
+            lastUpdatedBy: 'Tania',
+            lastUpdatedAt: 'Dec 04, 09:20'
+          },
+          {
+            id: 'item-4',
+            brand: 'levis',
+            category: 'general',
+            pc5: '0084V',
+            pc9: '0084V-0036',
+            gender: "Women's",
+            color: 'DA0GLR Britta Stripe V2 ICE WATER Stripe ST1275_WT_H127',
+            fabric: 'FA160532 Y/D PLAINWEAVE LINEN/ECOVERO/CTTN 4.1OZ',
+            faCode: 'FA160532',
+            sampleType: 'Test Sample',
+            size: 'As per TP',
+            qty: 3,
+            deadline: '2026-12-14',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: {},
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 02, 11:00'
+          },
+          {
+            id: 'item-5',
+            brand: 'levis',
+            category: 'general',
+            pc5: '0084V',
+            pc9: '0084V-0037',
+            gender: "Women's",
+            color: 'DA0JK1 Karola Stripe OLIVE NIGHT Stripe ST1229_WT_H127',
+            fabric: 'FA160532 Y/D PLAINWEAVE LINEN/ECOVERO/CTTN 4.1OZ',
+            faCode: 'FA160532',
+            sampleType: 'Test Sample',
+            size: 'As per TP',
+            qty: 3,
+            deadline: '2026-12-14',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: {},
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 02, 11:00'
+          },
+          // Levi's Proto
+          {
+            id: 'item-6',
+            brand: 'levis',
+            category: 'proto',
+            pc5: 'A8492',
+            pc9: 'A8492-0001',
+            gender: "Men's",
+            color: 'MIDNIGHT INDIGO RIGID',
+            fabric: 'FA159810 12.5OZ 100% COTTON DENIM',
+            faCode: 'FA159810',
+            sampleType: 'First Proto',
+            size: '32x32',
+            qty: 2,
+            deadline: '2026-12-11',
+            merchandiser: 'Nadia',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output'], 'Nadia', '2026-12-04T15:10'),
+            lastUpdatedBy: 'Nadia',
+            lastUpdatedAt: 'Dec 04, 15:10'
+          },
+          // Levi's GLL, LF & MS Sampling (with Individual Summary Dashboard)
+          {
+            id: 'item-7',
+            brand: 'levis',
+            category: 'gll_lf_ms',
+            pc5: '00501',
+            pc9: '00501-3420',
+            gender: "Men's",
+            color: 'GLL VINTAGE STONEWASH',
+            fabric: 'FA142210 13.8OZ RED CAST DENIM',
+            faCode: 'FA142210',
+            sampleType: 'GLL Sampling',
+            size: '32x32',
+            qty: 4,
+            deadline: '2026-12-16',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input'], 'Karim', '2026-12-05T11:20'),
+            lastUpdatedBy: 'Karim',
+            lastUpdatedAt: 'Dec 05, 11:20'
+          },
+          {
+            id: 'item-8',
+            brand: 'levis',
+            category: 'gll_lf_ms',
+            pc5: '00505',
+            pc9: '00505-2811',
+            gender: "Men's",
+            color: 'LF DARK RINSE',
+            fabric: 'FA142215 11.5OZ COMFORT STRETCH',
+            faCode: 'FA142215',
+            sampleType: 'LF Sampling',
+            size: '32x32',
+            qty: 3,
+            deadline: '2026-12-18',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status'], 'Tania', '2026-12-05T14:05'),
+            lastUpdatedBy: 'Tania',
+            lastUpdatedAt: 'Dec 05, 14:05'
+          },
+          {
+            id: 'item-9',
+            brand: 'levis',
+            category: 'gll_lf_ms',
+            pc5: '18881',
+            pc9: '18881-0192',
+            gender: "Women's",
+            color: 'MS LIGHT SKY WASH',
+            fabric: 'FA148902 10.2OZ TENCEL BLEND',
+            faCode: 'FA148902',
+            sampleType: 'MS Sampling',
+            size: '28x30',
+            qty: 3,
+            deadline: '2026-12-20',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done'], 'Ratul', '2026-12-04T17:50'),
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 04, 17:50'
+          },
+          {
+            id: 'item-10',
+            brand: 'levis',
+            category: 'gll_lf_ms',
+            pc5: '18881',
+            pc9: '18881-0195',
+            gender: "Women's",
+            color: 'MS CHARCOAL OVERDYE',
+            fabric: 'FA148902 10.2OZ TENCEL BLEND',
+            faCode: 'FA148902',
+            sampleType: 'MS Sampling',
+            size: '28x30',
+            qty: 3,
+            deadline: '2026-12-22',
+            merchandiser: 'Ratul',
+            awbNumber: '',
+            stages: {},
+            lastUpdatedBy: 'Ratul',
+            lastUpdatedAt: 'Dec 03, 12:00'
+          },
+          // Orbico
+          {
+            id: 'item-11',
+            brand: 'orbico',
+            category: 'general',
+            pc5: 'ORB44',
+            pc9: 'ORB44-0102',
+            gender: "Men's",
+            color: 'SLATE NAVY TWILL',
+            fabric: 'FA209110 8.5OZ PEACH TWILL',
+            faCode: 'FA209110',
+            sampleType: 'Development Sample',
+            size: 'M',
+            qty: 4,
+            deadline: '2026-12-15',
+            merchandiser: 'Sajib',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent'], 'Sajib', '2026-12-05T10:15'),
+            lastUpdatedBy: 'Sajib',
+            lastUpdatedAt: 'Dec 05, 10:15'
+          },
+          {
+            id: 'item-12',
+            brand: 'orbico',
+            category: 'cs_sms',
+            pc5: 'ORB51',
+            pc9: 'ORB51-0041',
+            gender: "Women's",
+            color: 'ECRU GARMENT DYE',
+            fabric: 'FA209550 9.0OZ BULL DENIM',
+            faCode: 'FA209550',
+            sampleType: 'CS/SMS Sampling',
+            size: 'S',
+            qty: 6,
+            deadline: '2026-12-19',
+            merchandiser: 'Sajib',
+            awbNumber: '',
+            stages: makeStages(['fabric_inhouse'], 'Sajib', '2026-12-04T13:00'),
+            lastUpdatedBy: 'Sajib',
+            lastUpdatedAt: 'Dec 04, 13:00'
+          },
+          // Liverpool
+          {
+            id: 'item-13',
+            brand: 'liverpool',
+            category: 'proto',
+            pc5: 'LIV88',
+            pc9: 'LIV88-0204',
+            gender: "Women's",
+            color: 'BONE STRETCH POPLIN',
+            fabric: 'FA301120 6.2OZ COTTON SPANDEX',
+            faCode: 'FA301120',
+            sampleType: 'Proto',
+            size: '6',
+            qty: 2,
+            deadline: '2026-12-13',
+            merchandiser: 'Farhana',
+            awbNumber: 'DHL-88492011',
+            stages: makeStages(['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent', 'wash_completed', 'wash_received', 'in_finishing', 'ready_for_review', 'ready_to_send', 'sending_date', 'awb'], 'Farhana', '2026-12-05T16:00'),
+            lastUpdatedBy: 'Farhana',
+            lastUpdatedAt: 'Dec 05, 16:00'
+          }
+        ];
+      }
+
+      // =========================================================
+      // 3. STATE & STORAGE + REAL-TIME SYNC
+      // =========================================================
+      const STORAGE_KEY = 'dekko_sampling_tracker_v1';
+      const USER_KEY = 'dekko_sampling_user_v1';
+      const CLOUD_KEY = 'dekko_sampling_cloud_url_v1';
+
+      let state = {
+        activeBrand: 'levis',
+        activeCategory: 'general',
+        search: '',
+        statusFilter: 'all',
+        expandedIds: {},
+        selectedIds: {},
+        items: [],
+        recentActivity: null
+      };
+
+      let currentUser = '';
+      let cloudEndpoint = '';
+      let broadcastChannel = null;
+      let dragSrcId = null;
+
+      try {
+        currentUser = localStorage.getItem(USER_KEY) || '';
+        cloudEndpoint = localStorage.getItem(CLOUD_KEY) || '';
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+            state.items = parsed.items;
+            state.recentActivity = parsed.recentActivity || null;
+          } else {
+            state.items = createSeedItems();
+          }
+        } else {
+          state.items = createSeedItems();
+        }
+      } catch (e) {
+        state.items = createSeedItems();
+      }
+
+      try {
+        if ('BroadcastChannel' in window) {
+          broadcastChannel = new BroadcastChannel('dekko_sampling_sync');
+          broadcastChannel.onmessage = (ev) => {
+            if (ev.data && ev.data.type === 'STATE_UPDATE') {
+              state.items = ev.data.items || state.items;
+              state.recentActivity = ev.data.recentActivity || state.recentActivity;
+              renderAll();
+              if (ev.data.actor && ev.data.actor !== currentUser) {
+                showToast(`Live update by ${ev.data.actor}`);
+              }
+            }
+          };
+        }
+      } catch (e) {}
+
+      function persistState(activityMessage) {
+        if (activityMessage) {
+          state.recentActivity = {
+            text: activityMessage,
+            user: currentUser || 'Team Member',
+            time: shortTimeNow()
+          };
+        }
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            items: state.items,
+            recentActivity: state.recentActivity
+          }));
+        } catch (e) {}
+
+        if (broadcastChannel) {
+          try {
+            broadcastChannel.postMessage({
+              type: 'STATE_UPDATE',
+              items: state.items,
+              recentActivity: state.recentActivity,
+              actor: currentUser
+            });
+          } catch (e) {}
+        }
+
+        if (cloudEndpoint) {
+          pushToCloud();
+        }
+      }
+
+      async function pushToCloud() {
+        if (!cloudEndpoint) return;
+        const dot = document.getElementById('syncDot');
+        const label = document.getElementById('syncLabel');
+        try {
+          if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+          const res = await fetch(cloudEndpoint, {
+            method: cloudEndpoint.includes('firebaseio.com') ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              updatedAt: new Date().toISOString(),
+              updatedBy: currentUser,
+              items: state.items,
+              recentActivity: state.recentActivity
+            })
+          });
+          if (res.ok) {
+            if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+            if (label) label.textContent = 'Cloud Synced';
+          } else {
+            throw new Error('Sync failed');
+          }
+        } catch (e) {
+          if (dot) dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+          if (label) label.textContent = 'Sync Error';
+        }
+      }
+
+      async function pullFromCloud() {
+        if (!cloudEndpoint) return;
+        try {
+          const res = await fetch(cloudEndpoint);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data && Array.isArray(data.items)) {
+            state.items = data.items;
+            state.recentActivity = data.recentActivity || state.recentActivity;
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                items: state.items,
+                recentActivity: state.recentActivity
+              }));
+            } catch (e) {}
+            renderAll();
+          }
+        } catch (e) {}
+      }
+
+      // =========================================================
+      // 4. HELPER UTILITIES
+      // =========================================================
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function showToast(msg, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        const el = document.createElement('div');
+        const colors = type === 'error'
+          ? 'bg-rose-600 text-white'
+          : type === 'success'
+            ? 'bg-emerald-600 text-white'
+            : 'bg-slate-900 text-white';
+        el.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium flex items-center gap-2 animate-fade-slide ${colors}`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.2s';
+          setTimeout(() => el.remove(), 220);
+        }, 3200);
+      }
+
+      function getItemProgress(item) {
+        const stages = getStagesFor(item.brand, item.category);
+        const done = stages.filter(s => item.stages && item.stages[s.id] && item.stages[s.id].checked).length;
+        const total = stages.length;
+        return {
+          done,
+          total,
+          pct: total ? Math.round((done / total) * 100) : 0
+        };
+      }
+
+      function getNextPendingStage(item) {
+        const stages = getStagesFor(item.brand, item.category);
+        return stages.find(s => !(item.stages && item.stages[s.id] && item.stages[s.id].checked)) || null;
+      }
+
+      function getFilteredItems() {
+        const q = state.search.trim().toLowerCase();
+        return state.items.filter(item => {
+          if (item.brand !== state.activeBrand || item.category !== state.activeCategory) return false;
+          if (q) {
+            const hay = `${item.pc5} ${item.pc9} ${item.color} ${item.fabric} ${item.faCode} ${item.sampleType} ${item.awbNumber}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          if (state.statusFilter !== 'all') {
+            const prog = getItemProgress(item);
+            if (state.statusFilter === 'completed' && prog.pct < 100) return false;
+            if (state.statusFilter === 'pending' && prog.done > 0) return false;
+            if (state.statusFilter === 'in_progress' && (prog.done === 0 || prog.pct === 100)) return false;
+          }
+          return true;
+        });
+      }
+
+      function renderBulkBar() {
+        const bar = document.getElementById('bulkActionBar');
+        const filtered = getFilteredItems();
+        const selectedInView = filtered.filter(i => state.selectedIds[i.id]);
+        if (selectedInView.length === 0) {
+          bar.classList.add('hidden');
+          return;
+        }
+        bar.classList.remove('hidden');
+        document.getElementById('bulkSelectedCount').textContent = `${selectedInView.length} selected`;
+        const sel = document.getElementById('bulkStageSelect');
+        const prevVal = sel.value;
+        const stages = getStagesFor(state.activeBrand, state.activeCategory);
+        sel.innerHTML = stages.map(st => `<option value="${st.id}">${st.label}</option>`).join('');
+        if (prevVal && stages.some(st => st.id === prevVal)) {
+          sel.value = prevVal;
+        }
+      }
+
+      function formatStageShortDate(isoStr) {
+        if (!isoStr) return '';
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return isoStr;
+        return d.toLocaleDateString([], { month: 'short', day: '2-digit' }) + ' ' +
+               d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+
+      // =========================================================
+      // 5. EXCEL PARSER & AUTOMATED SORTING
+      // =========================================================
+      function detectBrandAndCategory(buyerRaw, sampleTypeRaw) {
+        const buyer = (buyerRaw || '').toLowerCase();
+        const st = (sampleTypeRaw || '').toLowerCase();
+
+        let brand = 'levis';
+        if (buyer.includes('orbico')) brand = 'orbico';
+        else if (buyer.includes('liverpool')) brand = 'liverpool';
+        else if (buyer.includes('levi')) brand = 'levis';
+        else if (st.includes('cs') || st.includes('sms')) brand = 'orbico';
+
+        let category = 'general';
+        if (brand === 'levis') {
+          if (st.includes('gll') || st.includes('lf') || st.includes('ms')) {
+            category = 'gll_lf_ms';
+          } else if (st.includes('proto')) {
+            category = 'proto';
+          } else {
+            category = 'general'; // Sealer, Fit, FT, FDU, Test, Development
+          }
+        } else {
+          if (st.includes('cs') || st.includes('sms')) {
+            category = 'cs_sms';
+          } else if (st.includes('proto')) {
+            category = 'proto';
+          } else {
+            category = 'general'; // Test, Development
+          }
+        }
+        return { brand, category };
+      }
+
+      function extractFaCode(fabricText) {
+        const m = String(fabricText || '').match(/\b(FA\d+|[A-Z]{2}\d{4,})\b/i);
+        return m ? m[1].toUpperCase() : String(fabricText || '').split(/\s+/)[0] || '';
+      }
+
+      function normalizeExcelDate(val) {
+        if (!val) return '';
+        if (val instanceof Date && !isNaN(val.getTime())) {
+          return val.toISOString().slice(0, 10);
+        }
+        if (typeof val === 'number') {
+          const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+          if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+        }
+        const parsed = new Date(String(val));
+        if (!isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+        return String(val).slice(0, 10);
+      }
+
+      function handleExcelFile(file) {
+        if (!file) return;
+        if (typeof XLSX === 'undefined') {
+          showToast('Excel library is still loading, please retry.', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', cellDates: true });
+            let importedCount = 0;
+            let lastBrand = state.activeBrand;
+            let lastCat = state.activeCategory;
+            const summaryCounts = {};
+
+            wb.SheetNames.forEach(sheetName => {
+              const ws = wb.Sheets[sheetName];
+              const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+              if (!rows.length) return;
+
+              let sheetBuyer = '';
+              let sheetMerchandiser = '';
+              let sheetDefaultDeadline = '';
+              let headerRowIdx = -1;
+
+              // Scan top rows for Buyer, Merchandiser, and Header row
+              for (let r = 0; r < Math.min(rows.length, 20); r++) {
+                const row = rows[r].map(c => String(c || '').trim());
+                for (let c = 0; c < row.length; c++) {
+                  const cellLow = row[c].toLowerCase();
+                  if (cellLow.startsWith('buyer') && row[c + 1]) sheetBuyer = row[c + 1];
+                  if (cellLow.startsWith('merchandiser') && row[c + 1]) sheetMerchandiser = row[c + 1];
+                  if (cellLow === 'date:' && rows[r][c + 1]) sheetDefaultDeadline = normalizeExcelDate(rows[r][c + 1]);
+                }
+                const hasPc5 = row.some(x => x.toLowerCase() === 'pc5');
+                const hasPc9 = row.some(x => x.toLowerCase() === 'pc9');
+                if (hasPc5 && hasPc9) {
+                  headerRowIdx = r;
+                  break;
+                }
+              }
+
+              if (headerRowIdx === -1) return;
+
+              const headers = rows[headerRowIdx].map(h => String(h || '').trim().toLowerCase());
+              const idx = {
+                brand: headers.findIndex(h => h.includes('buyer') || h.includes('brand')),
+                pc5: headers.findIndex(h => h === 'pc5' || h.includes('pc5')),
+                pc9: headers.findIndex(h => h === 'pc9' || h.includes('pc9')),
+                gender: headers.findIndex(h => h.includes('gender')),
+                color: headers.findIndex(h => h.includes('color')),
+                fabric: headers.findIndex(h => h.includes('fabric') || h.includes('fa code')),
+                sampleType: headers.findIndex(h => h.includes('sample type') || h.includes('category')),
+                size: headers.findIndex(h => h === 'size'),
+                qty: headers.findIndex(h => h.includes('copy') || h.includes('qty')),
+                deadline: headers.findIndex(h => h.includes('delivery') || h.includes('deadline'))
+              };
+
+              for (let r = headerRowIdx + 1; r < rows.length; r++) {
+                const row = rows[r];
+                const pc5 = idx.pc5 >= 0 ? String(row[idx.pc5] || '').trim() : '';
+                const pc9 = idx.pc9 >= 0 ? String(row[idx.pc9] || '').trim() : '';
+                const color = idx.color >= 0 ? String(row[idx.color] || '').trim() : '';
+                if (!pc5 && !pc9) continue;
+                if (pc5.toLowerCase() === 'total' || String(row[idx.sampleType] || '').toLowerCase() === 'total') break;
+
+                const buyerVal = (idx.brand >= 0 && row[idx.brand]) ? String(row[idx.brand]) : (sheetBuyer || sheetName);
+                const sampleTypeVal = idx.sampleType >= 0 ? String(row[idx.sampleType] || '').trim() : 'General Sampling';
+                const fabricVal = idx.fabric >= 0 ? String(row[idx.fabric] || '').trim() : '';
+                const deadlineVal = idx.deadline >= 0 && row[idx.deadline]
+                  ? normalizeExcelDate(row[idx.deadline])
+                  : sheetDefaultDeadline;
+
+                const { brand, category } = detectBrandAndCategory(buyerVal, sampleTypeVal);
+                lastBrand = brand;
+                lastCat = category;
+
+                const newItem = {
+                  id: 'item-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+                  brand,
+                  category,
+                  pc5: pc5 || pc9.split('-')[0] || '-',
+                  pc9: pc9 || '-',
+                  gender: idx.gender >= 0 ? String(row[idx.gender] || '').trim() : '',
+                  color: color || '-',
+                  fabric: fabricVal || '-',
+                  faCode: extractFaCode(fabricVal),
+                  sampleType: sampleTypeVal || 'Sample',
+                  size: idx.size >= 0 ? String(row[idx.size] || '').trim() : '',
+                  qty: idx.qty >= 0 && row[idx.qty] ? Number(row[idx.qty]) || 1 : 1,
+                  deadline: deadlineVal,
+                  merchandiser: sheetMerchandiser || currentUser || 'Team',
+                  awbNumber: '',
+                  stages: {},
+                  lastUpdatedBy: currentUser || 'Import',
+                  lastUpdatedAt: shortTimeNow()
+                };
+
+                // Avoid duplicate PC9 in same brand/category
+                const existingIdx = state.items.findIndex(it => it.brand === brand && it.category === category && it.pc9 === newItem.pc9 && newItem.pc9 !== '-');
+                if (existingIdx >= 0) {
+                  state.items[existingIdx] = { ...state.items[existingIdx], ...newItem, id: state.items[existingIdx].id, stages: state.items[existingIdx].stages };
+                } else {
+                  state.items.unshift(newItem);
+                }
+
+                const key = `${BRANDS[brand].name} → ${BRANDS[brand].categories.find(c => c.id === category).name}`;
+                summaryCounts[key] = (summaryCounts[key] || 0) + 1;
+                importedCount++;
+              }
+            });
+
+            if (importedCount === 0) {
+              showToast('No sample rows (PC5/PC9) found in this Excel sheet.', 'error');
+              return;
+            }
+
+            state.activeBrand = lastBrand;
+            state.activeCategory = lastCat;
+            const summaryStr = Object.entries(summaryCounts).map(([k, v]) => `${v} to ${k}`).join(', ');
+            persistState(`${currentUser || 'Team'} imported ${importedCount} items (${summaryStr})`);
+            document.getElementById('uploadPanel').classList.add('hidden');
+            renderAll();
+            showToast(`Sorted ${importedCount} items: ${summaryStr}`, 'success');
+          } catch (err) {
+            showToast('Could not read Excel file. Check format and try again.', 'error');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      }
+
+      function downloadSampleTemplate() {
+        if (typeof XLSX === 'undefined') return;
+        const rows = [
+          ['DEKKO ISHO GROUP'],
+          ['Sample Requisition'],
+          ['Check List of fabric and accessories for Sample Making'],
+          ['Buyer:', "Levi's", '', '', '', '', '', 'DGL', 'Date:', '2026-12-15'],
+          ['Merchandiser:', currentUser || 'Ratul'],
+          ['PC5', 'PC9', 'Gender', 'Color', 'Fabric', 'Sample Type', 'Size', 'Sample Copy', 'Delivery Date', 'Remarks'],
+          ['0084U', '0084U-0016', "Women's", 'CLOUD DANCER Stripe', 'FA160532 Y/D PLAINWEAVE 4.1OZ', 'Test Sample', 'As per TP', 3, '2026-12-20', ''],
+          ['00501', '00501-3420', "Men's", 'GLL VINTAGE STONEWASH', 'FA142210 13.8OZ DENIM', 'GLL Sampling', '32x32', 4, '2026-12-22', '']
+        ];
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'RED TAB Sample');
+        XLSX.writeFile(wb, 'Dekko_Isho_Sample_Requisition_Template.xlsx');
+        showToast('Template downloaded.', 'success');
+      }
+
+      function exportCurrentViewToExcel() {
+        if (typeof XLSX === 'undefined') return;
+        const brandObj = BRANDS[state.activeBrand];
+        const catObj = brandObj.categories.find(c => c.id === state.activeCategory);
+        const filtered = state.items.filter(i => i.brand === state.activeBrand && i.category === state.activeCategory);
+        const stages = getStagesFor(state.activeBrand, state.activeCategory);
+
+        const headers = ['PC5', 'PC9', 'Color', 'FA/Fabric Code', 'Sample Type', 'Qty', 'Deadline', 'Updated By', ...stages.map(s => s.label)];
+        const data = [headers];
+
+        filtered.forEach(item => {
+          const row = [
+            item.pc5,
+            item.pc9,
+            item.color,
+            item.faCode || item.fabric,
+            item.sampleType,
+            item.qty,
+            item.deadline,
+            item.lastUpdatedBy || ''
+          ];
+          stages.forEach(s => {
+            const st = item.stages && item.stages[s.id];
+            if (s.isAwb && item.awbNumber) {
+              row.push(`${item.awbNumber}${st && st.date ? ' (' + formatStageShortDate(st.date) + ')' : ''}`);
+            } else {
+              row.push(st && st.checked ? (formatStageShortDate(st.date) || 'Done') : '');
+            }
+          });
+          data.push(row);
+        });
+
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, `${brandObj.name} ${catObj.name}`.slice(0, 31));
+        XLSX.writeFile(wb, `${brandObj.id}_${catObj.id}_sampling_status.xlsx`);
+        showToast('Exported current view to Excel.', 'success');
+      }
+
+      // =========================================================
+      // 6. RENDERING FUNCTIONS
+      // =========================================================
+      function renderBrands() {
+        const desktopNav = document.getElementById('desktopBrandNav');
+        const mobileNav = document.getElementById('mobileBrandNav');
+
+        desktopNav.innerHTML = Object.values(BRANDS).map(b => {
+          const isActive = state.activeBrand === b.id;
+          const count = state.items.filter(i => i.brand === b.id).length;
+          return `
+            <button type="button" data-brand="${b.id}" class="brand-tab px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 ${isActive ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}">
+              <span class="w-2 h-2 rounded-full" style="background:${b.accent}"></span>
+              <span>${b.name}</span>
+              <span class="text-[11px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}">${count}</span>
+            </button>
+          `;
+        }).join('');
+
+        mobileNav.innerHTML = Object.values(BRANDS).map(b => {
+          const isActive = state.activeBrand === b.id;
+          const count = state.items.filter(i => i.brand === b.id).length;
+          return `
+            <button type="button" data-brand="${b.id}" class="brand-tab flex-1 py-2 px-2 rounded-xl flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition ${isActive ? 'bg-slate-900 text-white' : 'text-slate-500'}">
+              <div class="flex items-center gap-1.5 text-xs font-semibold">
+                <span class="w-2 h-2 rounded-full" style="background:${b.accent}"></span>
+                <span>${b.name}</span>
+              </div>
+              <span class="text-[10px] ${isActive ? 'text-slate-300' : 'text-slate-400'}">${count} items</span>
+            </button>
+          `;
+        }).join('');
+
+        document.querySelectorAll('.brand-tab').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const bId = btn.dataset.brand;
+            if (state.activeBrand !== bId) {
+              state.activeBrand = bId;
+              state.activeCategory = BRANDS[bId].categories[0].id;
+              renderAll();
+            }
+          });
+        });
+      }
+
+      function renderCategories() {
+        const container = document.getElementById('categoryTabs');
+        const brand = BRANDS[state.activeBrand];
+
+        container.innerHTML = brand.categories.map(cat => {
+          const isActive = state.activeCategory === cat.id;
+          const count = state.items.filter(i => i.brand === brand.id && i.category === cat.id).length;
+          return `
+            <button type="button" data-cat="${cat.id}" class="cat-tab shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border transition min-h-[40px] flex items-center gap-2 ${isActive ? 'bg-white border-slate-900 text-slate-900 shadow-sm' : 'bg-white/70 border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900'}">
+              <span>${cat.name}</span>
+              <span class="text-[11px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}">${count}</span>
+            </button>
+          `;
+        }).join('');
+
+        container.querySelectorAll('.cat-tab').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeCategory = btn.dataset.cat;
+            renderAll();
+          });
+        });
+      }
+
+      // ONLY rendered for Levi's -> GLL, LF & MS Sampling
+      function renderGllSummaryDashboard() {
+        const container = document.getElementById('gllSummaryContainer');
+        if (!(state.activeBrand === 'levis' && state.activeCategory === 'gll_lf_ms')) {
+          container.classList.add('hidden');
+          container.innerHTML = '';
+          return;
+        }
+
+        const items = state.items.filter(i => i.brand === 'levis' && i.category === 'gll_lf_ms');
+        const has = (item, key) => Boolean(item.stages && item.stages[key] && item.stages[key].checked);
+
+        const totalPc9 = items.length;
+        const fabricInhouse = items.filter(i => has(i, 'fabric_inhouse')).length;
+        const shrinkageDone = items.filter(i => has(i, 'shrinkage_done')).length;
+        const cuttingComplete = items.filter(i => has(i, 'cutting_status')).length;
+        const cuttingPending = items.filter(i => has(i, 'fabric_inhouse') && !has(i, 'cutting_status')).length;
+        const sewingComplete = items.filter(i => has(i, 'sewing_output')).length;
+        const inSewing = items.filter(i => has(i, 'sewing_input') && !has(i, 'sewing_output')).length;
+        const sewingPending = items.filter(i => has(i, 'cutting_status') && !has(i, 'sewing_input')).length;
+        const washReceive = items.filter(i => has(i, 'wash_received')).length;
+        const inFinishing = items.filter(i => has(i, 'in_finishing')).length;
+        const readyForReview = items.filter(i => has(i, 'ready_for_review')).length;
+        const fitReview = items.filter(i => has(i, 'fit_review_status')).length;
+        const sentForFinishReview = items.filter(i => has(i, 'finish_review_status')).length;
+        const readyToSent = items.filter(i => has(i, 'ready_to_send')).length;
+
+        const metrics = [
+          { label: 'Total PC9', val: totalPc9, tone: 'bg-slate-900 text-white' },
+          { label: 'Fabric Inhouse', val: fabricInhouse, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Shrinkage Done', val: shrinkageDone, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Cutting Complete', val: cuttingComplete, tone: 'bg-emerald-50/70 text-emerald-900 border border-emerald-200/80' },
+          { label: 'Cutting Pending', val: cuttingPending, tone: 'bg-amber-50/70 text-amber-900 border border-amber-200/80' },
+          { label: 'Sewing Complete', val: sewingComplete, tone: 'bg-emerald-50/70 text-emerald-900 border border-emerald-200/80' },
+          { label: 'In Sewing', val: inSewing, tone: 'bg-sky-50/70 text-sky-900 border border-sky-200/80' },
+          { label: 'Sewing Pending', val: sewingPending, tone: 'bg-amber-50/70 text-amber-900 border border-amber-200/80' },
+          { label: 'Wash Receive', val: washReceive, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'In Finishing', val: inFinishing, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Ready for review', val: readyForReview, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Fit Review', val: fitReview, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Sent For Finish Review', val: sentForFinishReview, tone: 'bg-white text-slate-900 border border-slate-200' },
+          { label: 'Ready to sent', val: readyToSent, tone: 'bg-emerald-50/70 text-emerald-900 border border-emerald-200/80' }
+        ];
+
+        container.classList.remove('hidden');
+        container.innerHTML = `
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm animate-fade-slide">
+            <div class="flex items-center justify-between gap-2 mb-3.5">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                <h2 class="text-sm font-semibold text-slate-900">Summary Dashboard — Levi’s GLL, LF &amp; MS Sampling</h2>
+              </div>
+              <span class="text-[11px] font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">Live Auto-Calculated</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              ${metrics.map(m => `
+                <div class="rounded-xl px-3 py-2.5 ${m.tone}">
+                  <div class="text-[11px] font-medium opacity-75 leading-tight">${m.label}</div>
+                  <div class="text-xl font-bold mt-1 tabular-nums">${m.val}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderRecentActivity() {
+        const bar = document.getElementById('recentActivityBar');
+        const txt = document.getElementById('recentActivityText');
+        const tm = document.getElementById('recentActivityTime');
+        if (!state.recentActivity) {
+          bar.classList.add('hidden');
+          bar.classList.remove('flex');
+          return;
+        }
+        bar.classList.remove('hidden');
+        bar.classList.add('flex');
+        txt.textContent = state.recentActivity.text;
+        tm.textContent = state.recentActivity.time || '';
+      }
+
+      function renderSamples() {
+        const container = document.getElementById('samplesContainer');
+        const stages = getStagesFor(state.activeBrand, state.activeCategory);
+        const filtered = getFilteredItems();
+        renderBulkBar();
+
+        if (filtered.length === 0) {
+          container.innerHTML = `
+            <div class="bg-white border border-slate-200 rounded-2xl p-10 text-center">
+              <div class="w-11 h-11 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                <i data-lucide="inbox" class="w-5 h-5"></i>
+              </div>
+              <p class="text-sm font-medium text-slate-800">No samples in this view</p>
+              <p class="text-xs text-slate-500 mt-1">Upload an Excel requisition sheet or click Add to create a sample item.</p>
+            </div>
+          `;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+
+        container.innerHTML = filtered.map(item => {
+          const prog = getItemProgress(item);
+          const nextStage = getNextPendingStage(item);
+          const isExpanded = !!state.expandedIds[item.id];
+          const isSelected = !!state.selectedIds[item.id];
+          const barColor = prog.pct === 100 ? 'bg-emerald-500' : prog.pct > 0 ? 'bg-sky-500' : 'bg-slate-300';
+
+          return `
+            <article class="sample-card bg-white border ${isSelected ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200'} rounded-2xl shadow-sm overflow-hidden transition hover:border-slate-300" draggable="true" data-id="${item.id}">
+              <!-- Card Header & One-Tap Quick Action -->
+              <div class="p-4 sm:px-5 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-start gap-3 min-w-0">
+                    <label class="mt-0.5 flex items-center justify-center cursor-pointer shrink-0 p-1 -m-1 select-check-wrap" title="Select item">
+                      <input type="checkbox" class="item-select-chk w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900/20 cursor-pointer" data-select="${item.id}" ${isSelected ? 'checked' : ''} />
+                    </label>
+                    <div class="mt-1 text-slate-300 cursor-grab hidden sm:block" title="Drag to reorder">
+                      <i data-lucide="grip-vertical" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0 flex-1 cursor-pointer select-none card-header" data-toggle="${item.id}">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-semibold text-slate-900">${escapeHtml(item.pc9)}</span>
+                        <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">PC5: ${escapeHtml(item.pc5)}</span>
+                        <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100">${escapeHtml(item.sampleType)}</span>
+                        ${item.deadline ? `<span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-100">Due ${escapeHtml(item.deadline)}</span>` : ''}
+                      </div>
+                      <p class="text-xs text-slate-600 mt-1 truncate">${escapeHtml(item.color)} · <span class="font-medium text-slate-700">${escapeHtml(item.faCode || item.fabric)}</span></p>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-7 sm:pl-0">
+                    ${item.lastUpdatedBy ? `
+                      <span class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200/80 px-2 py-1 rounded-lg">
+                        Updated by <strong class="font-medium text-slate-700">${escapeHtml(item.lastUpdatedBy)}</strong>
+                      </span>
+                    ` : ''}
+                    <div class="flex items-center gap-2 min-w-[100px]">
+                      <div class="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div class="h-full ${barColor} transition-all duration-300" style="width:${prog.pct}%"></div>
+                      </div>
+                      <span class="text-xs font-semibold text-slate-700 tabular-nums">${prog.done}/${prog.total}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Easy One-Tap Next Stage + Expand All Stages Row -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 pl-7 sm:pl-12">
+                  ${nextStage ? `
+                    <button type="button" class="quick-next-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white transition min-h-[38px] shadow-2xs" data-item="${item.id}" data-stage="${nextStage.id}">
+                      <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                      <span>Done: ${nextStage.label}</span>
+                    </button>
+                  ` : `
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                      <span>All ${prog.total} Stages Complete</span>
+                    </span>
+                  `}
+                  <button type="button" class="card-header inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200/70 text-slate-700 transition min-h-[38px]" data-toggle="${item.id}">
+                    <span>All ${prog.total} Stages</span>
+                    <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Expandable Tracking Stages -->
+              ${isExpanded ? `
+                <div class="border-t border-slate-100 bg-slate-50/50 p-4 sm:p-5 space-y-3 animate-fade-slide">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pb-1">
+                    <span>Fabric: <strong class="font-medium text-slate-700">${escapeHtml(item.fabric)}</strong> · Qty: <strong class="font-medium text-slate-700">${item.qty}</strong></span>
+                    <button type="button" data-delete="${item.id}" class="delete-item-btn text-rose-600 hover:text-rose-700 font-medium inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 transition">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                      <span>Remove</span>
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                    ${stages.map(st => {
+                      const stData = (item.stages && item.stages[st.id]) || { checked: false, date: '', updatedBy: '' };
+                      return `
+                        <div class="flex flex-col gap-2 p-3 rounded-xl border transition ${stData.checked ? 'bg-white border-slate-300 shadow-2xs' : 'bg-white/70 border-slate-200/80'}">
+                          <div class="flex items-center justify-between gap-2">
+                            <label class="flex items-center gap-2.5 cursor-pointer select-none min-h-[28px] flex-1">
+                              <input type="checkbox" class="stage-check sr-only" data-item="${item.id}" data-stage="${st.id}" ${stData.checked ? 'checked' : ''} />
+                              <span class="stage-box w-5 h-5 rounded-md border border-slate-300 bg-white flex items-center justify-center transition shrink-0">
+                                <svg class="w-3.5 h-3.5 text-white opacity-0 scale-75 transition" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                              </span>
+                              <span class="text-xs font-medium ${stData.checked ? 'text-slate-900' : 'text-slate-700'}">${st.label}</span>
+                            </label>
+                            ${stData.updatedBy ? `<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">${escapeHtml(stData.updatedBy)}</span>` : ''}
+                          </div>
+
+                          <div class="flex items-center gap-2">
+                            <input type="datetime-local" class="stage-date flex-1 px-2.5 py-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 min-h-[34px]" data-item="${item.id}" data-stage="${st.id}" value="${escapeHtml(stData.date || '')}" />
+                            ${st.isAwb ? `
+                              <input type="text" class="awb-input w-28 px-2.5 py-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-slate-400 min-h-[34px]" placeholder="AWB #" data-item="${item.id}" value="${escapeHtml(item.awbNumber || '')}" />
+                            ` : ''}
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('');
+
+        attachSampleListeners();
+        if (window.lucide) lucide.createIcons();
+      }
+
+      function attachSampleListeners() {
+        document.querySelectorAll('.card-header').forEach(hdr => {
+          hdr.addEventListener('click', () => {
+            const id = hdr.dataset.toggle;
+            state.expandedIds[id] = !state.expandedIds[id];
+            renderSamples();
+          });
+        });
+
+        document.querySelectorAll('.item-select-chk').forEach(chk => {
+          chk.addEventListener('change', (e) => {
+            const id = e.target.dataset.select;
+            if (e.target.checked) state.selectedIds[id] = true;
+            else delete state.selectedIds[id];
+            renderSamples();
+          });
+        });
+
+        document.querySelectorAll('.quick-next-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const itemId = btn.dataset.item;
+            const stageId = btn.dataset.stage;
+            const item = state.items.find(i => i.id === itemId);
+            if (!item) return;
+            if (!item.stages) item.stages = {};
+            const actor = currentUser || 'Team';
+            item.stages[stageId] = {
+              checked: true,
+              date: nowLocalInput(),
+              updatedBy: actor
+            };
+            item.lastUpdatedBy = actor;
+            item.lastUpdatedAt = shortTimeNow();
+            const stageLabel = getStagesFor(item.brand, item.category).find(s => s.id === stageId)?.label || stageId;
+            persistState(`${actor} completed "${stageLabel}" on ${item.pc9}`);
+            renderGllSummaryDashboard();
+            renderRecentActivity();
+            renderSamples();
+            showToast(`${item.pc9} · ${stageLabel} (${actor})`, 'success');
+          });
+        });
+
+        document.querySelectorAll('.stage-check').forEach(chk => {
+          chk.addEventListener('change', (e) => {
+            const itemId = e.target.dataset.item;
+            const stageId = e.target.dataset.stage;
+            const item = state.items.find(i => i.id === itemId);
+            if (!item) return;
+            if (!item.stages) item.stages = {};
+
+            const checked = e.target.checked;
+            const stamp = checked ? nowLocalInput() : '';
+            const actor = currentUser || 'Team';
+
+            item.stages[stageId] = {
+              checked,
+              date: stamp,
+              updatedBy: checked ? actor : ''
+            };
+            item.lastUpdatedBy = actor;
+            item.lastUpdatedAt = shortTimeNow();
+
+            const stageLabel = getStagesFor(item.brand, item.category).find(s => s.id === stageId)?.label || stageId;
+            persistState(`${actor} ${checked ? 'completed' : 'unchecked'} "${stageLabel}" on ${item.pc9}`);
+            renderGllSummaryDashboard();
+            renderRecentActivity();
+            renderSamples();
+            showToast(`${item.pc9} · ${stageLabel} (${actor})`);
+          });
+        });
+
+        document.querySelectorAll('.stage-date').forEach(inp => {
+          inp.addEventListener('change', (e) => {
+            const itemId = e.target.dataset.item;
+            const stageId = e.target.dataset.stage;
+            const item = state.items.find(i => i.id === itemId);
+            if (!item) return;
+            if (!item.stages) item.stages = {};
+            const actor = currentUser || 'Team';
+            const prev = item.stages[stageId] || {};
+            item.stages[stageId] = {
+              checked: Boolean(e.target.value) || Boolean(prev.checked),
+              date: e.target.value,
+              updatedBy: actor
+            };
+            item.lastUpdatedBy = actor;
+            item.lastUpdatedAt = shortTimeNow();
+            persistState(`${actor} updated date on ${item.pc9}`);
+            renderGllSummaryDashboard();
+            renderRecentActivity();
+            renderSamples();
+          });
+        });
+
+        document.querySelectorAll('.awb-input').forEach(inp => {
+          inp.addEventListener('change', (e) => {
+            const item = state.items.find(i => i.id === e.target.dataset.item);
+            if (!item) return;
+            const actor = currentUser || 'Team';
+            item.awbNumber = e.target.value.trim();
+            item.lastUpdatedBy = actor;
+            item.lastUpdatedAt = shortTimeNow();
+            persistState(`${actor} updated AWB on ${item.pc9}`);
+            renderRecentActivity();
+            showToast(`AWB saved by ${actor}`);
+          });
+        });
+
+        document.querySelectorAll('.delete-item-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.delete;
+            const item = state.items.find(i => i.id === id);
+            state.items = state.items.filter(i => i.id !== id);
+            persistState(`${currentUser || 'Team'} removed ${item ? item.pc9 : 'item'}`);
+            renderAll();
+            showToast('Sample item removed');
+          });
+        });
+
+        // Drag and Drop reordering
+        document.querySelectorAll('.sample-card').forEach(card => {
+          card.addEventListener('dragstart', () => {
+            dragSrcId = card.dataset.id;
+            card.classList.add('opacity-50');
+          });
+          card.addEventListener('dragend', () => {
+            card.classList.remove('opacity-50');
+          });
+          card.addEventListener('dragover', (e) => e.preventDefault());
+          card.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const targetId = card.dataset.id;
+            if (!dragSrcId || dragSrcId === targetId) return;
+            const fromIdx = state.items.findIndex(i => i.id === dragSrcId);
+            const toIdx = state.items.findIndex(i => i.id === targetId);
+            if (fromIdx < 0 || toIdx < 0) return;
+            const [moved] = state.items.splice(fromIdx, 1);
+            state.items.splice(toIdx, 0, moved);
+            persistState(`${currentUser || 'Team'} reordered ${moved.pc9}`);
+            renderSamples();
+            renderRecentActivity();
+          });
+        });
+      }
+
+      function renderAll() {
+        renderBrands();
+        renderCategories();
+        renderGllSummaryDashboard();
+        renderRecentActivity();
+        renderSamples();
+        if (window.lucide) lucide.createIcons();
+      }
+
+      // =========================================================
+      // 7. INITIALIZE MODALS & GLOBAL CONTROLS
+      // =========================================================
+      function updateUserUI() {
+        document.getElementById('activeUserLabel').textContent = currentUser || 'Enter Name';
+      }
+
+      function openNameGate() {
+        const modal = document.getElementById('nameGateModal');
+        const input = document.getElementById('userNameInput');
+        input.value = currentUser || '';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => input.focus(), 60);
+      }
+
+      document.getElementById('nameGateForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = document.getElementById('userNameInput').value.trim();
+        if (!val) return;
+        currentUser = val;
+        try { localStorage.setItem(USER_KEY, currentUser); } catch (err) {}
+        document.getElementById('nameGateModal').classList.add('hidden');
+        document.getElementById('nameGateModal').classList.remove('flex');
+        updateUserUI();
+        showToast(`Signed in as ${currentUser}`, 'success');
+      });
+
+      document.getElementById('switchUserBtn').addEventListener('click', openNameGate);
+
+      // Upload Panel
+      const uploadPanel = document.getElementById('uploadPanel');
+      document.getElementById('toggleUploadBtn').addEventListener('click', () => {
+        uploadPanel.classList.toggle('hidden');
+      });
+      document.getElementById('closeUploadPanel').addEventListener('click', () => {
+        uploadPanel.classList.add('hidden');
+      });
+
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('excelFileInput');
+      dropZone.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files[0]) handleExcelFile(e.target.files[0]);
+        e.target.value = '';
+      });
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('drop-active');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drop-active'));
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drop-active');
+        if (e.dataTransfer.files[0]) handleExcelFile(e.dataTransfer.files[0]);
+      });
+
+      // Template & Export
+      document.getElementById('downloadTemplateBtn').addEventListener('click', downloadSampleTemplate);
+      document.getElementById('downloadTemplateBtnMobile').addEventListener('click', downloadSampleTemplate);
+      document.getElementById('exportExcelBtn').addEventListener('click', exportCurrentViewToExcel);
+
+      // Search & Filter
+      document.getElementById('searchInput').addEventListener('input', (e) => {
+        state.search = e.target.value;
+        renderSamples();
+      });
+      document.getElementById('statusFilter').addEventListener('change', (e) => {
+        state.statusFilter = e.target.value;
+        renderSamples();
+      });
+
+      // Add Sample Modal
+      const addModal = document.getElementById('addSampleModal');
+      const addBrandSel = document.getElementById('addBrand');
+      const addCatSel = document.getElementById('addCategory');
+
+      function populateAddCategories() {
+        const b = BRANDS[addBrandSel.value];
+        addCatSel.innerHTML = b.categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+      }
+      addBrandSel.addEventListener('change', populateAddCategories);
+
+      document.getElementById('openAddModalBtn').addEventListener('click', () => {
+        addBrandSel.value = state.activeBrand;
+        populateAddCategories();
+        addCatSel.value = state.activeCategory;
+        addModal.classList.remove('hidden');
+        addModal.classList.add('flex');
+      });
+      document.getElementById('closeAddModal').addEventListener('click', () => {
+        addModal.classList.add('hidden');
+        addModal.classList.remove('flex');
+      });
+      document.getElementById('cancelAddModal').addEventListener('click', () => {
+        addModal.classList.add('hidden');
+        addModal.classList.remove('flex');
+      });
+
+      document.getElementById('addSampleForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const brand = addBrandSel.value;
+        const category = addCatSel.value;
+        const pc5 = document.getElementById('addPc5').value.trim();
+        const pc9 = document.getElementById('addPc9').value.trim();
+        const color = document.getElementById('addColor').value.trim();
+        const fabric = document.getElementById('addFabric').value.trim();
+        const sampleType = document.getElementById('addSampleType').value.trim() || 'Sample';
+        const qty = Number(document.getElementById('addQty').value) || 1;
+        const deadline = document.getElementById('addDeadline').value;
+        const actor = currentUser || 'Team';
+
+        const newItem = {
+          id: 'item-' + Date.now(),
+          brand,
+          category,
+          pc5,
+          pc9,
+          gender: '',
+          color,
+          fabric,
+          faCode: extractFaCode(fabric),
+          sampleType,
+          size: 'As per TP',
+          qty,
+          deadline,
+          merchandiser: actor,
+          awbNumber: '',
+          stages: {},
+          lastUpdatedBy: actor,
+          lastUpdatedAt: shortTimeNow()
+        };
+
+        state.items.unshift(newItem);
+        state.activeBrand = brand;
+        state.activeCategory = category;
+        state.expandedIds[newItem.id] = true;
+        persistState(`${actor} added ${pc9}`);
+        addModal.classList.add('hidden');
+        addModal.classList.remove('flex');
+        e.target.reset();
+        renderAll();
+        showToast(`Added ${pc9} (${actor})`, 'success');
+      });
+
+      // Sync Modal
+      const syncModal = document.getElementById('syncModal');
+      document.getElementById('openSyncBtn').addEventListener('click', () => {
+        document.getElementById('cloudEndpointInput').value = cloudEndpoint;
+        syncModal.classList.remove('hidden');
+        syncModal.classList.add('flex');
+      });
+      document.getElementById('closeSyncModal').addEventListener('click', () => {
+        syncModal.classList.add('hidden');
+        syncModal.classList.remove('flex');
+      });
+      document.getElementById('saveCloudEndpointBtn').addEventListener('click', () => {
+        cloudEndpoint = document.getElementById('cloudEndpointInput').value.trim();
+        try { localStorage.setItem(CLOUD_KEY, cloudEndpoint); } catch (e) {}
+        if (cloudEndpoint) {
+          pushToCloud();
+          showToast('Cloud sync endpoint saved.', 'success');
+        }
+        syncModal.classList.add('hidden');
+        syncModal.classList.remove('flex');
+      });
+      document.getElementById('clearCloudEndpointBtn').addEventListener('click', () => {
+        cloudEndpoint = '';
+        document.getElementById('cloudEndpointInput').value = '';
+        try { localStorage.removeItem(CLOUD_KEY); } catch (e) {}
+        document.getElementById('syncLabel').textContent = 'Live Sync';
+        document.getElementById('syncDot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+        showToast('Switched to local live sync.');
+      });
+      document.getElementById('exportJsonBtn').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(state.items, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'dekko_sampling_backup.json';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      // Bulk Selection & Action Listeners
+      function toggleSelectAllInView() {
+        const filtered = getFilteredItems();
+        if (!filtered.length) return;
+        const allSelected = filtered.every(i => state.selectedIds[i.id]);
+        if (allSelected) {
+          filtered.forEach(i => delete state.selectedIds[i.id]);
+        } else {
+          filtered.forEach(i => { state.selectedIds[i.id] = true; });
+        }
+        renderSamples();
+      }
+
+      document.getElementById('selectAllToggleBtn').addEventListener('click', toggleSelectAllInView);
+      document.getElementById('bulkSelectAllBtn').addEventListener('click', () => {
+        getFilteredItems().forEach(i => { state.selectedIds[i.id] = true; });
+        renderSamples();
+      });
+      document.getElementById('bulkClearBtn').addEventListener('click', () => {
+        state.selectedIds = {};
+        renderSamples();
+      });
+      document.getElementById('bulkApplyBtn').addEventListener('click', () => {
+        const stageId = document.getElementById('bulkStageSelect').value;
+        const filtered = getFilteredItems();
+        const targets = filtered.filter(i => state.selectedIds[i.id]);
+        if (!targets.length || !stageId) return;
+        const actor = currentUser || 'Team';
+        const stamp = nowLocalInput();
+        const tNow = shortTimeNow();
+        const stageLabel = getStagesFor(state.activeBrand, state.activeCategory).find(st => st.id === stageId)?.label || stageId;
+        targets.forEach(item => {
+          if (!item.stages) item.stages = {};
+          item.stages[stageId] = { checked: true, date: stamp, updatedBy: actor };
+          item.lastUpdatedBy = actor;
+          item.lastUpdatedAt = tNow;
+        });
+        state.selectedIds = {};
+        persistState(`${actor} marked "${stageLabel}" done on ${targets.length} samples`);
+        renderGllSummaryDashboard();
+        renderRecentActivity();
+        renderSamples();
+        showToast(`Updated ${targets.length} items · ${stageLabel} (${actor})`, 'success');
+      });
+
+      // Init
+      updateUserUI();
+      renderAll();
+      if (!currentUser) {
+        openNameGate();
+      }
+      if (cloudEndpoint) {
+        pullFromCloud();
+        setInterval(pullFromCloud, 15000);
+      }
+    })();
+  </script>
+</body>
+</html>
