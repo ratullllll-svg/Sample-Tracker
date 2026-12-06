@@ -64,7 +64,7 @@ export function NameGateModal({
         <div className="flex flex-col items-center text-center mb-6">
           <span className="inline-flex items-center justify-center rounded-2xl bg-white/95 p-2 shadow-sm ring-1 ring-slate-900/5 mb-3">
             <img
-              src="/assets/dekko-logo.jpg"
+              src={`${import.meta.env.BASE_URL}assets/dekko-logo.jpg`}
               alt="Dekko Isho Group"
               referrerPolicy="no-referrer"
               className="h-10 w-auto object-contain rounded-lg"

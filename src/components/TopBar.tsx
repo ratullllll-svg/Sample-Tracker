@@ -39,7 +39,7 @@ export function TopBar({
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink">
             <span className="inline-flex items-center justify-center rounded-lg bg-white/95 p-0.5 shadow-xs ring-1 ring-slate-900/5 shrink-0">
               <img
-                src="/assets/dekko-logo.jpg"
+                src={`${import.meta.env.BASE_URL}assets/dekko-logo.jpg`}
                 alt="Dekko Isho Group logo"
                 referrerPolicy="no-referrer"
                 className="h-6 sm:h-8 w-auto object-contain rounded-md"
