@@ -1,18 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
   Download,
   FileSpreadsheet,
   Plus,
   Search,
   Upload,
 } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
 import type {
   BrandId,
   CategoryId,
@@ -33,19 +26,18 @@ import {
   reorderSampleItems,
 } from './utils/samplingDomain';
 import {
-  addTeammateToWorkspace,
   batchCreateSamplesInCloud,
   bulkUpdateSamplesProgressInCloud,
   createSampleInCloud,
-  defaultWorkspaceIdForUser,
+  DEFAULT_WORKSPACE_ID,
   deleteSampleInCloud,
-  ensureUserWorkspace,
+  ensureSharedWorkspace,
+  sanitizeWorkspaceId,
   subscribeWorkspaceMeta,
   subscribeWorkspaceSamples,
   updateSampleProgressInCloud,
   updateSamplesSortOrderInCloud,
   updateWorkspaceActivityInCloud,
-  type CloudWorkspaceMeta,
 } from './utils/firestoreSync';
 import {
   downloadRequisitionTemplate,
@@ -64,8 +56,10 @@ import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 
 const STORAGE_KEY = 'dekko_sampling_tracker_v2';
 const USER_KEY = 'dekko_sampling_user';
+const WORKSPACE_KEY = 'dekko_sampling_workspace_id';
 const THEME_KEY = 'dekko_sampling_theme';
 const CHANNEL_NAME = 'dekko_sampling_sync';
+const SHARED_OWNER_ID = 'dekko_team';
 
 type ThemeMode = 'light' | 'dark';
 
@@ -77,6 +71,16 @@ function loadInitialTheme(): ThemeMode {
     // Ignore storage errors
   }
   return 'light';
+}
+
+function loadInitialWorkspaceId(): string {
+  try {
+    const saved = localStorage.getItem(WORKSPACE_KEY);
+    if (saved) return sanitizeWorkspaceId(saved);
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_WORKSPACE_ID;
 }
 
 interface PersistedState {
@@ -130,12 +134,9 @@ export default function App() {
   const [nameModalOpen, setNameModalOpen] = useState<boolean>(initialUser.shouldOpenGate);
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
 
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string>(() => loadInitialWorkspaceId());
+  const [cloudReady, setCloudReady] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
-  const [workspaceId, setWorkspaceId] = useState<string>('');
-  const [workspaceMeta, setWorkspaceMeta] = useState<CloudWorkspaceMeta | null>(null);
   const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
 
   if (fatalCloudError) {
@@ -232,92 +233,89 @@ export default function App() {
   );
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (user) {
-        const resolvedName =
-          localStorage.getItem(USER_KEY)?.trim() ||
-          user.displayName?.trim() ||
-          user.email?.split('@')[0] ||
-          'Team';
-        setCurrentUser(resolvedName);
-        localStorage.setItem(USER_KEY, resolvedName);
-        setNameModalOpen(false);
-      } else {
-        setWorkspaceId('');
-        setWorkspaceMeta(null);
-      }
-    });
-    return () => unsub();
-  }, []);
-
-  useEffect(() => {
-    if (!authReady || !firebaseUser) return;
     let active = true;
+    setCloudReady(false);
 
-    const connectWorkspace = async () => {
+    const connectSharedWorkspace = async () => {
       try {
-        const result = await ensureUserWorkspace(firebaseUser, currentUser);
+        const result = await ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
         if (!active) return;
-        setWorkspaceId(result.workspaceId);
 
-        if (result.isNewWorkspace && itemsRef.current.length > 0) {
+        if (result.shouldSeed) {
+          const seedSource =
+            itemsRef.current.length > 0 ? itemsRef.current : createSeedItems();
           await batchCreateSamplesInCloud(
             result.workspaceId,
-            firebaseUser.uid,
-            itemsRef.current,
+            SHARED_OWNER_ID,
+            seedSource,
             500000,
             true,
           );
         }
+        if (!active) return;
+        setCloudReady(true);
       } catch (err) {
         if (!active) return;
-        setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+        const wrapped = err instanceof Error ? err : new Error(String(err));
+        const lower = wrapped.message.toLowerCase();
+        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+          setFatalCloudError(wrapped);
+        }
       }
     };
 
-    void connectWorkspace();
+    void connectSharedWorkspace();
     return () => {
       active = false;
     };
-  }, [authReady, firebaseUser, currentUser]);
+  }, [workspaceId]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser || !workspaceId) return;
+    if (!cloudReady || !workspaceId) return;
 
     const unsubMeta = subscribeWorkspaceMeta(
       workspaceId,
       (meta) => {
-        setWorkspaceMeta(meta);
         if (meta.recentActivity) {
           setRecentActivity(meta.recentActivity);
         }
       },
-      (err) => setFatalCloudError(err),
+      (err) => {
+        const lower = err.message.toLowerCase();
+        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+          setFatalCloudError(err);
+        }
+      },
     );
 
     const unsubSamples = subscribeWorkspaceSamples(
       workspaceId,
       (cloudItems) => {
-        setItems(cloudItems);
-        persistLocal(cloudItems, recentActivityRef.current);
+        if (cloudItems.length > 0) {
+          setItems(cloudItems);
+          persistLocal(cloudItems, recentActivityRef.current);
+        }
       },
-      (err) => setFatalCloudError(err),
+      (err) => {
+        const lower = err.message.toLowerCase();
+        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+          setFatalCloudError(err);
+        }
+      },
     );
 
     return () => {
       unsubMeta();
       unsubSamples();
     };
-  }, [authReady, firebaseUser, workspaceId, persistLocal]);
+  }, [cloudReady, workspaceId, persistLocal]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel(CHANNEL_NAME);
     channelRef.current = channel;
     channel.onmessage = (event) => {
-      if (!firebaseUser && event.data?.type === 'sync' && event.data.payload?.items) {
+      if (event.data?.type === 'sync' && event.data.payload?.items) {
         setItems(event.data.payload.items);
         setRecentActivity(event.data.payload.recentActivity ?? null);
       }
@@ -326,99 +324,58 @@ export default function App() {
       channel.close();
       channelRef.current = null;
     };
-  }, [firebaseUser]);
-
-  const isCloudLive = Boolean(firebaseUser && workspaceId);
+  }, []);
 
   const runCloudWrite = useCallback(
     (task: () => Promise<void>) => {
-      if (!isCloudLive) return;
+      if (!cloudReady) return;
       void task().catch((err) => {
         const wrapped = err instanceof Error ? err : new Error(String(err));
         const lower = wrapped.message.toLowerCase();
-        if (lower.includes('permission') || lower.includes('quota') || lower.includes('resource-exhausted')) {
+        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
           setFatalCloudError(wrapped);
-        } else {
-          showToast('Cloud sync failed. Changes kept locally.', 'error');
         }
       });
     },
-    [isCloudLive, showToast],
+    [cloudReady],
   );
 
-  const handleGoogleSignIn = async () => {
-    setAuthBusy(true);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Connected to Firebase Firestore', 'success');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Sign-in cancelled.';
-      if (!message.includes('popup-closed-by-user')) {
-        showToast('Unable to complete Google sign-in.', 'error');
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleGoogleSignOut = async () => {
-    setAuthBusy(true);
-    try {
-      await signOut(auth);
-      setWorkspaceId('');
-      setWorkspaceMeta(null);
-      showToast('Signed out of Firebase. Switched to local mode.', 'info');
-    } catch {
-      showToast('Unable to sign out right now.', 'error');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   const handlePushLocalToCloud = async () => {
-    if (!firebaseUser || !workspaceId) return;
     setSyncBusy(true);
     try {
       const seedSource = items.length > 0 ? items : createSeedItems();
+      await ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
       await batchCreateSamplesInCloud(
         workspaceId,
-        firebaseUser.uid,
+        SHARED_OWNER_ID,
         seedSource,
         500000,
-        workspaceMeta?.ownerId === firebaseUser.uid,
+        true,
       );
+      setCloudReady(true);
       showToast(`Synced ${seedSource.length} samples to Firebase`, 'success');
     } catch (err) {
-      setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+      showToast(
+        err instanceof Error ? err.message : 'Unable to sync samples right now.',
+        'error',
+      );
     } finally {
       setSyncBusy(false);
     }
   };
 
   const handleSwitchWorkspace = async (nextWorkspaceId: string) => {
-    if (!firebaseUser) return;
+    const cleaned = sanitizeWorkspaceId(nextWorkspaceId);
     setSyncBusy(true);
     try {
-      const result = await ensureUserWorkspace(firebaseUser, currentUser, nextWorkspaceId);
-      setWorkspaceId(result.workspaceId);
-      showToast(`Connected to workspace ${result.workspaceId}`, 'success');
-    } finally {
-      setSyncBusy(false);
-    }
-  };
-
-  const handleResetPersonalWorkspace = async () => {
-    if (!firebaseUser) return;
-    const personalId = defaultWorkspaceIdForUser(firebaseUser.uid);
-    await handleSwitchWorkspace(personalId);
-  };
-
-  const handleAddTeammate = async (teammateUid: string, teammateName: string) => {
-    if (!firebaseUser || !workspaceId) return;
-    setSyncBusy(true);
-    try {
-      await addTeammateToWorkspace(workspaceId, firebaseUser.uid, teammateUid, teammateName);
-      showToast(`Added ${teammateName} to this workspace`, 'success');
+      await ensureSharedWorkspace(cleaned, SHARED_OWNER_ID);
+      setWorkspaceId(cleaned);
+      try {
+        localStorage.setItem(WORKSPACE_KEY, cleaned);
+      } catch {
+        // Ignore storage errors
+      }
+      showToast(`Switched to workspace ${cleaned}`, 'success');
     } finally {
       setSyncBusy(false);
     }
@@ -469,7 +426,7 @@ export default function App() {
     localStorage.setItem(USER_KEY, name);
     setCurrentUser(name);
     setNameModalOpen(false);
-    showToast(`Signed in as ${name}`, 'success');
+    showToast(`Active merchandiser: ${name}`, 'success');
   };
 
   const handleToggleSelect = (id: string) => {
@@ -692,15 +649,13 @@ export default function App() {
       `${actor} added sample ${payload.pc9}`,
     );
 
-    if (firebaseUser && workspaceId) {
-      const sortOrder = Math.max(1, 500000 - Math.floor(Date.now() / 1000) % 400000);
-      runCloudWrite(async () => {
-        await createSampleInCloud(workspaceId, firebaseUser.uid, newItem, sortOrder);
-        if (nextActivity) {
-          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
-        }
-      });
-    }
+    const sortOrder = Math.max(1, 500000 - Math.floor(Date.now() / 1000) % 400000);
+    runCloudWrite(async () => {
+      await createSampleInCloud(workspaceId, SHARED_OWNER_ID, newItem, sortOrder);
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
 
     setActiveBrand(payload.brand);
     setActiveCategory(payload.category);
@@ -761,21 +716,19 @@ export default function App() {
         `${actor} imported ${parsed.newItems.length} samples from ${file.name}`,
       );
 
-      if (firebaseUser && workspaceId) {
-        const startSort = Math.max(1, 400000 - parsed.newItems.length * 10);
-        runCloudWrite(async () => {
-          await batchCreateSamplesInCloud(
-            workspaceId,
-            firebaseUser.uid,
-            parsed.newItems,
-            startSort,
-            false,
-          );
-          if (nextActivity) {
-            await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
-          }
-        });
-      }
+      const startSort = Math.max(1, 400000 - parsed.newItems.length * 10);
+      runCloudWrite(async () => {
+        await batchCreateSamplesInCloud(
+          workspaceId,
+          SHARED_OWNER_ID,
+          parsed.newItems,
+          startSort,
+          false,
+        );
+        if (nextActivity) {
+          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+      });
 
       if (parsed.lastBrand && parsed.lastCategory) {
         setActiveBrand(parsed.lastBrand);
@@ -848,21 +801,13 @@ export default function App() {
   const showGllDashboard =
     activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms';
 
-  const firebaseAccountSummary = firebaseUser
-    ? {
-        uid: firebaseUser.uid,
-        displayName: firebaseUser.displayName || currentUser || 'Team Member',
-        email: firebaseUser.email || '',
-      }
-    : null;
-
   return (
     <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-50 pb-24 md:pb-16">
       <TopBar
         activeBrand={activeBrand}
         items={items}
         currentUser={currentUser}
-        cloudConnected={isCloudLive}
+        cloudConnected={cloudReady}
         uploadOpen={uploadOpen}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -1133,22 +1078,13 @@ export default function App() {
 
       <SyncSettingsModal
         isOpen={syncModalOpen}
-        firebaseUser={firebaseAccountSummary}
-        authBusy={authBusy}
+        cloudConnected={cloudReady}
         workspaceId={workspaceId}
-        isWorkspaceOwner={Boolean(
-          firebaseUser && (!workspaceMeta || workspaceMeta.ownerId === firebaseUser.uid),
-        )}
-        localSampleCount={items.length}
-        cloudSampleCount={isCloudLive ? items.length : 0}
+        sampleCount={items.length}
         syncBusy={syncBusy}
         onClose={() => setSyncModalOpen(false)}
-        onGoogleSignIn={handleGoogleSignIn}
-        onGoogleSignOut={handleGoogleSignOut}
         onPushLocalToCloud={handlePushLocalToCloud}
         onSwitchWorkspace={handleSwitchWorkspace}
-        onResetPersonalWorkspace={handleResetPersonalWorkspace}
-        onAddTeammate={handleAddTeammate}
         onDownloadBackup={handleDownloadBackup}
       />
 

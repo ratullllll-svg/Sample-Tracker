@@ -1,41 +1,8 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Private preferences and default workspace binding for an authenticated team member.",
-      "type": "object",
-      "properties": {
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "defaultWorkspaceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["userId", "displayName", "defaultWorkspaceId", "createdAt", "updatedAt"]
-    },
     "Workspace": {
       "title": "Workspace",
-      "description": "Top-level Dekko Isho Group sampling workspace anchoring access control and recent team activity.",
+      "description": "Shared Dekko Isho Group sampling workspace anchoring team sync and recent activity without requiring Google account sign-in.",
       "type": "object",
       "properties": {
         "name": {
@@ -73,50 +40,16 @@
           "format": "date-time"
         }
       },
-      "required": ["name", "ownerId", "recentActivityText", "recentActivityUser", "recentActivityAt", "seeded", "createdAt", "updatedAt"]
-    },
-    "WorkspaceMember": {
-      "title": "WorkspaceMember",
-      "description": "Authorized team member entry inside a workspace subcollection.",
-      "type": "object",
-      "properties": {
-        "workspaceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "role": {
-          "type": "string",
-          "enum": ["owner", "editor"]
-        },
-        "addedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["workspaceId", "userId", "displayName", "role", "addedBy", "createdAt", "updatedAt"]
+      "required": [
+        "name",
+        "ownerId",
+        "recentActivityText",
+        "recentActivityUser",
+        "recentActivityAt",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "SampleRecord": {
       "title": "SampleRecord",
@@ -125,9 +58,9 @@
       "properties": {
         "workspaceId": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 6,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^dekko_[a-zA-Z0-9_\\-]+$"
         },
         "ownerId": {
           "type": "string",
@@ -248,17 +181,9 @@
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private profile and workspace pointer accessible only to the owning user."
-    },
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
-      "description": "Sampling workspace root document anchoring team access and recent activity."
-    },
-    "/workspaces/{workspaceId}/members/{memberId}": {
-      "schema": { "$ref": "#/entities/WorkspaceMember" },
-      "description": "Membership registry controlling editor/owner permissions inside a workspace."
+      "description": "Shared sampling workspace root document anchoring team sync and recent activity."
     },
     "/workspaces/{workspaceId}/samples/{sampleId}": {
       "schema": { "$ref": "#/entities/SampleRecord" },

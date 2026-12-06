@@ -1,4 +1,3 @@
-import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -24,6 +23,8 @@ import type {
   StageProgressEntry,
 } from '../types/sampling';
 import { buildEmptyStages, extractFaCode, nowLocalInput } from './samplingDomain';
+
+export const DEFAULT_WORKSPACE_ID = 'dekko_isho_team';
 
 export interface CloudWorkspaceMeta {
   workspaceId: string;
@@ -66,6 +67,16 @@ export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'doc'): string
   return cleaned || `${fallbackPrefix}_${Date.now()}`;
 }
 
+export function sanitizeWorkspaceId(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 120);
+  if (!cleaned) return DEFAULT_WORKSPACE_ID;
+  const prefixed = cleaned.startsWith('dekko_') ? cleaned : `dekko_${cleaned}`;
+  return prefixed.length >= 6 ? prefixed.slice(0, 128) : DEFAULT_WORKSPACE_ID;
+}
+
 export function truncateStr(val: unknown, maxLen: number, fallback = ''): string {
   const str = String(val ?? '').trim();
   const resolved = str || fallback;
@@ -104,8 +115,8 @@ export function toFirestoreSamplePayload(
   const fabric = truncateStr(item.fabric, 240, '');
 
   return {
-    workspaceId: sanitizeFirestoreId(workspaceId, 'ws'),
-    ownerId: sanitizeFirestoreId(ownerId, 'user'),
+    workspaceId: sanitizeWorkspaceId(workspaceId),
+    ownerId: sanitizeFirestoreId(ownerId, 'dekko_team'),
     brand: item.brand,
     category: item.category,
     pc5: truncateStr(item.pc5, 40, 'N/A'),
@@ -169,82 +180,35 @@ export function fromFirestoreSampleDoc(
   };
 }
 
-export function defaultWorkspaceIdForUser(uid: string): string {
-  return sanitizeFirestoreId(`dekko_${uid}`, 'dekko_ws');
-}
-
-export async function ensureUserWorkspace(
-  user: User,
-  preferredDisplayName?: string,
-  requestedWorkspaceId?: string,
-): Promise<{ workspaceId: string; isNewWorkspace: boolean }> {
-  const uid = sanitizeFirestoreId(user.uid, 'user');
-  const displayName = truncateStr(
-    preferredDisplayName || user.displayName || user.email?.split('@')[0],
-    80,
-    'Team Member',
-  );
-  const fallbackWsId = defaultWorkspaceIdForUser(uid);
-  const userDocPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
-
-  let workspaceId = requestedWorkspaceId
-    ? sanitizeFirestoreId(requestedWorkspaceId, 'dekko_ws')
-    : fallbackWsId;
-
-  try {
-    const userSnap = await getDoc(userRef);
-    if (!userSnap.exists()) {
-      await setDoc(userRef, {
-        userId: uid,
-        displayName,
-        defaultWorkspaceId: workspaceId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (!requestedWorkspaceId) {
-      const savedWs = userSnap.data()?.defaultWorkspaceId;
-      if (typeof savedWs === 'string' && savedWs.trim()) {
-        workspaceId = sanitizeFirestoreId(savedWs, 'dekko_ws');
-      }
-    } else if (userSnap.data()?.defaultWorkspaceId !== workspaceId) {
-      await updateDoc(userRef, {
-        defaultWorkspaceId: workspaceId,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, userDocPath);
-  }
-
+export async function ensureSharedWorkspace(
+  requestedWorkspaceId = DEFAULT_WORKSPACE_ID,
+  ownerId = 'dekko_team',
+): Promise<{ workspaceId: string; shouldSeed: boolean }> {
+  const workspaceId = sanitizeWorkspaceId(requestedWorkspaceId);
+  const safeOwnerId = sanitizeFirestoreId(ownerId, 'dekko_team');
   const wsPath = `workspaces/${workspaceId}`;
   const wsRef = doc(db, 'workspaces', workspaceId);
-  let isNewWorkspace = false;
 
   try {
     const wsSnap = await getDoc(wsRef);
     if (!wsSnap.exists()) {
-      if (workspaceId === fallbackWsId) {
-        await setDoc(wsRef, {
-          name: 'Dekko Isho Daily Sampling',
-          ownerId: uid,
-          recentActivityText: '',
-          recentActivityUser: '',
-          recentActivityAt: '',
-          seeded: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        isNewWorkspace = true;
-      } else {
-        throw new Error(`Workspace "${workspaceId}" was not found or access is restricted.`);
-      }
+      await setDoc(wsRef, {
+        name: 'Dekko Isho Daily Sampling',
+        ownerId: safeOwnerId,
+        recentActivityText: '',
+        recentActivityUser: '',
+        recentActivityAt: '',
+        seeded: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { workspaceId, shouldSeed: true };
     }
+    const seeded = Boolean(wsSnap.data()?.seeded);
+    return { workspaceId, shouldSeed: !seeded };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, wsPath);
   }
-
-  return { workspaceId, isNewWorkspace };
 }
 
 export function subscribeWorkspaceMeta(
@@ -252,9 +216,10 @@ export function subscribeWorkspaceMeta(
   onData: (meta: CloudWorkspaceMeta) => void,
   onError: (error: Error) => void,
 ): Unsubscribe {
-  const wsPath = `workspaces/${workspaceId}`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const wsPath = `workspaces/${safeWs}`;
   return onSnapshot(
-    doc(db, 'workspaces', workspaceId),
+    doc(db, 'workspaces', safeWs),
     (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
@@ -262,9 +227,9 @@ export function subscribeWorkspaceMeta(
       const user = String(d.recentActivityUser ?? '');
       const time = String(d.recentActivityAt ?? '');
       onData({
-        workspaceId,
+        workspaceId: safeWs,
         name: String(d.name ?? 'Dekko Isho Daily Sampling'),
-        ownerId: String(d.ownerId ?? ''),
+        ownerId: String(d.ownerId ?? 'dekko_team'),
         seeded: Boolean(d.seeded),
         recentActivity: text ? { text, user, time } : null,
       });
@@ -284,9 +249,10 @@ export function subscribeWorkspaceSamples(
   onSamples: (items: SampleItem[]) => void,
   onError: (error: Error) => void,
 ): Unsubscribe {
-  const colPath = `workspaces/${workspaceId}/samples`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const colPath = `workspaces/${safeWs}/samples`;
   const q = query(
-    collection(db, 'workspaces', workspaceId, 'samples'),
+    collection(db, 'workspaces', safeWs, 'samples'),
     orderBy('sortOrder', 'asc'),
     limit(200),
   );
@@ -314,12 +280,13 @@ export async function createSampleInCloud(
   item: SampleItem,
   sortOrder: number,
 ): Promise<void> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
   const safeId = sanitizeFirestoreId(item.id, 'sample');
-  const path = `workspaces/${workspaceId}/samples/${safeId}`;
+  const path = `workspaces/${safeWs}/samples/${safeId}`;
   try {
     await setDoc(
-      doc(db, 'workspaces', workspaceId, 'samples', safeId),
-      toFirestoreSamplePayload(item, workspaceId, ownerId, sortOrder),
+      doc(db, 'workspaces', safeWs, 'samples', safeId),
+      toFirestoreSamplePayload(item, safeWs, ownerId, sortOrder),
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -330,10 +297,11 @@ export async function updateSampleProgressInCloud(
   workspaceId: string,
   item: SampleItem,
 ): Promise<void> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
   const safeId = sanitizeFirestoreId(item.id, 'sample');
-  const path = `workspaces/${workspaceId}/samples/${safeId}`;
+  const path = `workspaces/${safeWs}/samples/${safeId}`;
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId, 'samples', safeId), {
+    await updateDoc(doc(db, 'workspaces', safeWs, 'samples', safeId), {
       awbNumber: truncateStr(item.awbNumber, 80, ''),
       stages: sanitizeStagesMap(item.brand, item.category, item.stages),
       lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
@@ -350,12 +318,13 @@ export async function bulkUpdateSamplesProgressInCloud(
   updatedItems: SampleItem[],
 ): Promise<void> {
   if (updatedItems.length === 0) return;
-  const path = `workspaces/${workspaceId}/samples`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}/samples`;
   try {
     const batch = writeBatch(db);
     for (const item of updatedItems.slice(0, 400)) {
       const safeId = sanitizeFirestoreId(item.id, 'sample');
-      batch.update(doc(db, 'workspaces', workspaceId, 'samples', safeId), {
+      batch.update(doc(db, 'workspaces', safeWs, 'samples', safeId), {
         stages: sanitizeStagesMap(item.brand, item.category, item.stages),
         lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
         lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
@@ -376,18 +345,19 @@ export async function batchCreateSamplesInCloud(
   markSeeded = false,
 ): Promise<void> {
   if (newItems.length === 0) return;
-  const path = `workspaces/${workspaceId}/samples`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}/samples`;
   try {
     const batch = writeBatch(db);
     newItems.slice(0, 400).forEach((item, index) => {
       const safeId = sanitizeFirestoreId(item.id, 'sample');
       batch.set(
-        doc(db, 'workspaces', workspaceId, 'samples', safeId),
-        toFirestoreSamplePayload(item, workspaceId, ownerId, startSortOrder + index * 10),
+        doc(db, 'workspaces', safeWs, 'samples', safeId),
+        toFirestoreSamplePayload(item, safeWs, ownerId, startSortOrder + index * 10),
       );
     });
     if (markSeeded) {
-      batch.update(doc(db, 'workspaces', workspaceId), {
+      batch.update(doc(db, 'workspaces', safeWs), {
         seeded: true,
         updatedAt: serverTimestamp(),
       });
@@ -403,12 +373,13 @@ export async function updateSamplesSortOrderInCloud(
   orderedItems: SampleItem[],
 ): Promise<void> {
   if (orderedItems.length === 0) return;
-  const path = `workspaces/${workspaceId}/samples`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}/samples`;
   try {
     const batch = writeBatch(db);
     orderedItems.slice(0, 400).forEach((item, index) => {
       const safeId = sanitizeFirestoreId(item.id, 'sample');
-      batch.update(doc(db, 'workspaces', workspaceId, 'samples', safeId), {
+      batch.update(doc(db, 'workspaces', safeWs, 'samples', safeId), {
         sortOrder: (index + 1) * 10,
         updatedAt: serverTimestamp(),
       });
@@ -423,10 +394,11 @@ export async function deleteSampleInCloud(
   workspaceId: string,
   sampleId: string,
 ): Promise<void> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
   const safeId = sanitizeFirestoreId(sampleId, 'sample');
-  const path = `workspaces/${workspaceId}/samples/${safeId}`;
+  const path = `workspaces/${safeWs}/samples/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'samples', safeId));
+    await deleteDoc(doc(db, 'workspaces', safeWs, 'samples', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -436,9 +408,10 @@ export async function updateWorkspaceActivityInCloud(
   workspaceId: string,
   activity: RecentActivity,
 ): Promise<void> {
-  const path = `workspaces/${workspaceId}`;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}`;
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
+    await updateDoc(doc(db, 'workspaces', safeWs), {
       recentActivityText: truncateStr(activity.text, 240, ''),
       recentActivityUser: truncateStr(activity.user, 80, ''),
       recentActivityAt: truncateStr(activity.time, 64, ''),
@@ -446,28 +419,5 @@ export async function updateWorkspaceActivityInCloud(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function addTeammateToWorkspace(
-  workspaceId: string,
-  ownerId: string,
-  teammateUid: string,
-  teammateName: string,
-): Promise<void> {
-  const cleanMemberId = sanitizeFirestoreId(teammateUid, 'member');
-  const path = `workspaces/${workspaceId}/members/${cleanMemberId}`;
-  try {
-    await setDoc(doc(db, 'workspaces', workspaceId, 'members', cleanMemberId), {
-      workspaceId: sanitizeFirestoreId(workspaceId, 'ws'),
-      userId: cleanMemberId,
-      displayName: truncateStr(teammateName, 80, 'Team Editor'),
-      role: 'editor',
-      addedBy: sanitizeFirestoreId(ownerId, 'owner'),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
