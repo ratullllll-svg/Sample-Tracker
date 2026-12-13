@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   GripVertical,
+  Pencil,
   Trash2,
 } from 'lucide-react';
 import type { SampleItem } from '../types/sampling';
@@ -25,6 +26,7 @@ interface SampleCardProps {
   onToggleStage: (itemId: string, stageId: string, checked: boolean) => void;
   onUpdateStageDate: (itemId: string, stageId: string, dateValue: string) => void;
   onSaveAwb: (itemId: string, awbValue: string) => void;
+  onEditItem: (item: SampleItem) => void;
   onDeleteItem: (itemId: string) => void;
   onDragStart: (id: string) => void;
   onDragOverItem: (id: string) => void;
@@ -42,6 +44,7 @@ export function SampleCard({
   onToggleStage,
   onUpdateStageDate,
   onSaveAwb,
+  onEditItem,
   onDeleteItem,
   onDragStart,
   onDragOverItem,
@@ -195,6 +198,16 @@ export function SampleCard({
                 Completed
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={() => onEditItem(item)}
+              aria-label={`Edit sample ${item.pc9}`}
+              className="liquid-btn min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Edit</span>
+            </button>
 
             <button
               type="button"

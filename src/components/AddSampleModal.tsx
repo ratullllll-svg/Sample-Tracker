@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import type { BrandId, CategoryId } from '../types/sampling';
-import { BRANDS, BRAND_ORDER } from '../utils/samplingDomain';
+import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
+import { BRANDS, BRAND_ORDER, extractFaCode } from '../utils/samplingDomain';
 
 export interface NewSamplePayload {
   brand: BrandId;
@@ -11,20 +11,23 @@ export interface NewSamplePayload {
   gender: string;
   color: string;
   fabric: string;
+  faCode: string;
   sampleType: string;
   size: string;
   qty: number;
   deadline: string;
   merchandiser: string;
+  awbNumber: string;
 }
 
 interface AddSampleModalProps {
   isOpen: boolean;
+  editingItem?: SampleItem | null;
   defaultBrand: BrandId;
   defaultCategory: CategoryId;
   defaultMerchandiser: string;
   onClose: () => void;
-  onSubmit: (payload: NewSamplePayload) => void;
+  onSubmit: (payload: NewSamplePayload, editingId?: string) => void;
 }
 
 const INPUT_CLS =
@@ -32,6 +35,7 @@ const INPUT_CLS =
 
 export function AddSampleModal({
   isOpen,
+  editingItem = null,
   defaultBrand,
   defaultCategory,
   defaultMerchandiser,
@@ -45,15 +49,34 @@ export function AddSampleModal({
   const [gender, setGender] = useState('Men');
   const [color, setColor] = useState('');
   const [fabric, setFabric] = useState('');
+  const [faCode, setFaCode] = useState('');
   const [sampleType, setSampleType] = useState('Development Sample');
   const [size, setSize] = useState('32X32');
   const [qty, setQty] = useState('4');
   const [deadline, setDeadline] = useState('');
   const [merchandiser, setMerchandiser] = useState(defaultMerchandiser);
+  const [awbNumber, setAwbNumber] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    if (editingItem) {
+      setBrand(editingItem.brand);
+      setCategory(editingItem.category);
+      setPc5(editingItem.pc5 || '');
+      setPc9(editingItem.pc9 || '');
+      setGender(editingItem.gender || 'Men');
+      setColor(editingItem.color || '');
+      setFabric(editingItem.fabric || '');
+      setFaCode(editingItem.faCode || '');
+      setSampleType(editingItem.sampleType || 'Development Sample');
+      setSize(editingItem.size || '32X32');
+      setQty(String(editingItem.qty || 1));
+      setDeadline(editingItem.deadline || '');
+      setMerchandiser(editingItem.merchandiser || defaultMerchandiser);
+      setAwbNumber(editingItem.awbNumber || '');
+      setError('');
+    } else {
       setBrand(defaultBrand);
       setCategory(defaultCategory);
       setPc5('');
@@ -61,17 +84,20 @@ export function AddSampleModal({
       setGender('Men');
       setColor('');
       setFabric('');
+      setFaCode('');
       setSampleType('Development Sample');
       setSize('32X32');
       setQty('4');
       setDeadline('');
       setMerchandiser(defaultMerchandiser);
+      setAwbNumber('');
       setError('');
     }
-  }, [isOpen, defaultBrand, defaultCategory, defaultMerchandiser]);
+  }, [isOpen, editingItem, defaultBrand, defaultCategory, defaultMerchandiser]);
 
   if (!isOpen) return null;
 
+  const isEditing = Boolean(editingItem);
   const categories = BRANDS[brand].categories;
 
   const handleBrandChange = (nextBrand: BrandId) => {
@@ -84,8 +110,8 @@ export function AddSampleModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pc5.trim() || !pc9.trim() || !color.trim() || !fabric.trim()) {
-      setError('PC5, PC9, Color, and FA / Fabric Code are required.');
+    if (!pc5.trim() || !pc9.trim() || !color.trim()) {
+      setError('PC5, PC9, and Color / Finish are required.');
       return;
     }
     const parsedQty = parseInt(qty, 10);
@@ -94,20 +120,28 @@ export function AddSampleModal({
       return;
     }
 
-    onSubmit({
-      brand,
-      category,
-      pc5: pc5.trim(),
-      pc9: pc9.trim(),
-      gender,
-      color: color.trim(),
-      fabric: fabric.trim(),
-      sampleType: sampleType.trim() || 'Development Sample',
-      size: size.trim() || '32X32',
-      qty: parsedQty,
-      deadline: deadline.trim() || 'TBD',
-      merchandiser: merchandiser.trim() || defaultMerchandiser || 'Team',
-    });
+    const cleanFabric = fabric.trim();
+    const cleanFa = faCode.trim() || extractFaCode(cleanFabric);
+
+    onSubmit(
+      {
+        brand,
+        category,
+        pc5: pc5.trim(),
+        pc9: pc9.trim(),
+        gender: gender.trim() || 'Men',
+        color: color.trim(),
+        fabric: cleanFabric,
+        faCode: cleanFa || 'N/A',
+        sampleType: sampleType.trim() || 'Development Sample',
+        size: size.trim() || '32X32',
+        qty: parsedQty,
+        deadline: deadline.trim() || 'TBD',
+        merchandiser: merchandiser.trim() || defaultMerchandiser || 'Team',
+        awbNumber: awbNumber.trim(),
+      },
+      editingItem?.id,
+    );
   };
 
   return (
@@ -115,22 +149,25 @@ export function AddSampleModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-sample-title"
+      data-testid={isEditing ? 'edit-sample-modal' : 'add-sample-modal'}
       className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
     >
-      <div className="liquid-modal rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
+      <div className="liquid-modal rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-900/8 dark:border-white/10">
           <div>
             <h2 id="add-sample-title" className="text-base font-bold text-slate-900 dark:text-slate-50">
-              Add New Sample
+              {isEditing ? `Edit Sample — ${editingItem?.pc9}` : 'Add New Sample'}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Create a single sample entry directly into any brand category.
+              {isEditing
+                ? 'Adjust any sample details, section, FA code, or AWB. Existing completed stages are preserved.'
+                : 'Create a single sample entry directly into any brand category.'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close add sample dialog"
+            aria-label="Close sample dialog"
             className="liquid-btn p-1.5 rounded-full text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
@@ -234,16 +271,51 @@ export function AddSampleModal({
             </div>
 
             <div>
+              <label htmlFor="add-fa-code" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                FA Code
+              </label>
+              <input
+                id="add-fa-code"
+                type="text"
+                value={faCode}
+                onChange={(e) => setFaCode(e.target.value)}
+                placeholder="Auto-extracted or e.g. FA408486"
+                className={`${INPUT_CLS} font-mono`}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
               <label htmlFor="add-fabric" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                FA / Fabric Code *
+                Fabric / Mill Details
               </label>
               <input
                 id="add-fabric"
                 type="text"
-                required
                 value={fabric}
-                onChange={(e) => setFabric(e.target.value)}
-                placeholder="e.g. ARTISTIC FA408486"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setFabric(next);
+                  if (/FA[\s-]*\d+/i.test(next)) {
+                    setFaCode(extractFaCode(next));
+                  }
+                }}
+                placeholder="e.g. ARTISTIC MILLINERS — FA408486"
+                className={INPUT_CLS}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="add-awb" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                AWB Number (Optional)
+              </label>
+              <input
+                id="add-awb"
+                type="text"
+                value={awbNumber}
+                onChange={(e) => setAwbNumber(e.target.value)}
+                placeholder="e.g. DHL-88492011"
                 className={`${INPUT_CLS} font-mono`}
               />
             </div>
@@ -268,17 +340,21 @@ export function AddSampleModal({
               <label htmlFor="add-gender" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                 Gender
               </label>
-              <select
+              <input
                 id="add-gender"
+                type="text"
+                list="gender-options"
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
+                placeholder="Men / Women / Kids"
                 className={INPUT_CLS}
-              >
-                <option value="Men">Men</option>
-                <option value="Women">Women</option>
-                <option value="Kids">Kids</option>
-                <option value="Unisex">Unisex</option>
-              </select>
+              />
+              <datalist id="gender-options">
+                <option value="Men" />
+                <option value="Women" />
+                <option value="Kids" />
+                <option value="Unisex" />
+              </datalist>
             </div>
 
             <div>
@@ -352,7 +428,7 @@ export function AddSampleModal({
               type="submit"
               className="liquid-btn px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm cursor-pointer"
             >
-              Add Sample
+              {isEditing ? 'Save Changes' : 'Add Sample'}
             </button>
           </div>
         </form>

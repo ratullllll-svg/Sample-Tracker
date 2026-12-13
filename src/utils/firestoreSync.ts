@@ -313,6 +313,41 @@ export async function updateSampleProgressInCloud(
   }
 }
 
+export async function updateSampleDetailsInCloud(
+  workspaceId: string,
+  item: SampleItem,
+): Promise<void> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const safeId = sanitizeFirestoreId(item.id, 'sample');
+  const path = `workspaces/${safeWs}/samples/${safeId}`;
+  const fabric = truncateStr(item.fabric, 240, '');
+  const safeQty = Math.max(1, Math.min(100000, Math.round(Number(item.qty) || 1)));
+  try {
+    await updateDoc(doc(db, 'workspaces', safeWs, 'samples', safeId), {
+      brand: item.brand,
+      category: item.category,
+      pc5: truncateStr(item.pc5, 40, 'N/A'),
+      pc9: truncateStr(item.pc9, 60, 'N/A'),
+      gender: truncateStr(item.gender, 30, 'Men'),
+      color: truncateStr(item.color, 120, 'TBD'),
+      fabric,
+      faCode: truncateStr(item.faCode || extractFaCode(fabric), 40, 'N/A'),
+      sampleType: truncateStr(item.sampleType, 80, 'Sample'),
+      size: truncateStr(item.size, 30, '32X32'),
+      qty: safeQty,
+      deadline: truncateStr(item.deadline, 40, ''),
+      merchandiser: truncateStr(item.merchandiser, 80, ''),
+      awbNumber: truncateStr(item.awbNumber, 80, ''),
+      stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+      lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
+      lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function bulkUpdateSamplesProgressInCloud(
   workspaceId: string,
   updatedItems: SampleItem[],

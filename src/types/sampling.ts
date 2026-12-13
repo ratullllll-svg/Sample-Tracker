@@ -4,6 +4,8 @@ export type CategoryId = 'general' | 'proto' | 'gll_lf_ms' | 'cs_sms';
 
 export type StatusFilter = 'all' | 'in_progress' | 'completed' | 'pending';
 
+export type OrganizeMode = 'date' | 'pc5' | 'sample_type' | 'merchandiser' | 'custom';
+
 export interface CategoryDefinition {
   id: CategoryId;
   name: string;

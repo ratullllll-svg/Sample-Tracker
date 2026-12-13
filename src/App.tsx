@@ -9,6 +9,7 @@ import {
 import type {
   BrandId,
   CategoryId,
+  OrganizeMode,
   RecentActivity,
   SampleItem,
   StatusFilter,
@@ -17,13 +18,18 @@ import type {
 import {
   BRANDS,
   buildEmptyStages,
+  buildSampleItemsFromDrafts,
   createSeedItems,
   extractFaCode,
   filterSamples,
   formatShortDate,
   getStagesFor,
+  groupAndOrganizeSamples,
+  mergeStagesForCategory,
   nowLocalInput,
   reorderSampleItems,
+  sortDraftsDateWise,
+  type ReviewDraftItem,
 } from './utils/samplingDomain';
 import {
   batchCreateSamplesInCloud,
@@ -35,6 +41,7 @@ import {
   sanitizeWorkspaceId,
   subscribeWorkspaceMeta,
   subscribeWorkspaceSamples,
+  updateSampleDetailsInCloud,
   updateSampleProgressInCloud,
   updateSamplesSortOrderInCloud,
   updateWorkspaceActivityInCloud,
@@ -42,14 +49,17 @@ import {
 import {
   downloadRequisitionTemplate,
   exportCategoryToExcel,
-  parseExcelRequisitionFile,
+  parseExcelWorkbookForReview,
+  type ParsedWorkbookForReview,
 } from './utils/excelService';
 import { TopBar } from './components/TopBar';
 import { GllSummaryDashboard } from './components/GllSummaryDashboard';
 import { UploadRequisitionPanel } from './components/UploadRequisitionPanel';
 import { SampleCard } from './components/SampleCard';
+import { SampleGroupSection } from './components/SampleGroupSection';
 import { NameGateModal } from './components/NameGateModal';
 import { AddSampleModal, type NewSamplePayload } from './components/AddSampleModal';
+import { ImportReviewModal } from './components/ImportReviewModal';
 import { SyncSettingsModal } from './components/SyncSettingsModal';
 import { BulkActionBar } from './components/BulkActionBar';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
@@ -58,10 +68,29 @@ const STORAGE_KEY = 'dekko_sampling_tracker_v2';
 const USER_KEY = 'dekko_sampling_user';
 const WORKSPACE_KEY = 'dekko_sampling_workspace_id';
 const THEME_KEY = 'dekko_sampling_theme';
+const ORGANIZE_MODE_KEY = 'dekko_organize_mode_v1';
 const CHANNEL_NAME = 'dekko_sampling_sync';
 const SHARED_OWNER_ID = 'dekko_team';
 
 type ThemeMode = 'light' | 'dark';
+
+function loadInitialOrganizeMode(): OrganizeMode {
+  try {
+    const saved = localStorage.getItem(ORGANIZE_MODE_KEY);
+    if (
+      saved === 'date' ||
+      saved === 'pc5' ||
+      saved === 'sample_type' ||
+      saved === 'merchandiser' ||
+      saved === 'custom'
+    ) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'date';
+}
 
 function loadInitialTheme(): ThemeMode {
   try {
@@ -160,11 +189,18 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState<CategoryId>('general');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [organizeMode, setOrganizeMode] = useState<OrganizeMode>(() =>
+    loadInitialOrganizeMode(),
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [uploadOpen, setUploadOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<SampleItem | null>(null);
+  const [pendingImportReview, setPendingImportReview] =
+    useState<ParsedWorkbookForReview | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SampleItem | null>(null);
 
@@ -398,6 +434,11 @@ export default function App() {
     [items, activeBrand, activeCategoryConfig.id, searchQuery, statusFilter],
   );
 
+  const groupedSamples = useMemo(
+    () => groupAndOrganizeSamples(visibleItems, organizeMode),
+    [visibleItems, organizeMode],
+  );
+
   const activeStages = useMemo(
     () => getStagesFor(activeBrand, activeCategoryConfig.id),
     [activeBrand, activeCategoryConfig.id],
@@ -410,6 +451,39 @@ export default function App() {
 
   const allVisibleSelected =
     visibleItems.length > 0 && visibleSelectedCount === visibleItems.length;
+
+  const handleChangeOrganizeMode = (nextMode: OrganizeMode) => {
+    setOrganizeMode(nextMode);
+    setCollapsedGroups(new Set());
+    try {
+      localStorage.setItem(ORGANIZE_MODE_KEY, nextMode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleGroupCollapse = (groupKey: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const handleToggleSelectGroup = (groupItems: SampleItem[]) => {
+    const ids = groupItems.map((i) => i.id);
+    const allInGroupSelected = ids.length > 0 && ids.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allInGroupSelected) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        ids.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
 
   const handleSelectBrand = (brand: BrandId) => {
     setActiveBrand(brand);
@@ -618,10 +692,75 @@ export default function App() {
     showToast(`Marked "${stageLabel}" done on ${idsToUpdate.length} samples`, 'success');
   };
 
-  const handleAddSample = (payload: NewSamplePayload) => {
+  const handleSaveSample = (payload: NewSamplePayload, editingId?: string) => {
     const actor = currentUser || 'Team';
     const timestamp = nowLocalInput();
+
+    if (editingId) {
+      const existing = items.find((i) => i.id === editingId);
+      if (!existing) {
+        setEditingItem(null);
+        return;
+      }
+
+      const nextStages = mergeStagesForCategory(
+        payload.brand,
+        payload.category,
+        existing.stages,
+      );
+      if (payload.awbNumber && nextStages.awb && !nextStages.awb.checked) {
+        nextStages.awb = {
+          checked: true,
+          date: nextStages.awb.date || timestamp,
+          updatedBy: actor,
+        };
+      }
+
+      const updatedItem: SampleItem = {
+        ...existing,
+        brand: payload.brand,
+        category: payload.category,
+        pc5: payload.pc5,
+        pc9: payload.pc9,
+        gender: payload.gender,
+        color: payload.color,
+        fabric: payload.fabric,
+        faCode: payload.faCode || extractFaCode(payload.fabric),
+        sampleType: payload.sampleType,
+        size: payload.size,
+        qty: payload.qty,
+        deadline: payload.deadline,
+        merchandiser: payload.merchandiser,
+        awbNumber: payload.awbNumber,
+        stages: nextStages,
+        lastUpdatedBy: actor,
+        lastUpdatedAt: timestamp,
+      };
+
+      const { nextActivity } = commitState(
+        (prev) => prev.map((item) => (item.id === editingId ? updatedItem : item)),
+        `${actor} edited details for ${payload.pc9}`,
+      );
+
+      runCloudWrite(async () => {
+        await updateSampleDetailsInCloud(workspaceId, updatedItem);
+        if (nextActivity) {
+          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+      });
+
+      setActiveBrand(payload.brand);
+      setActiveCategory(payload.category);
+      setEditingItem(null);
+      showToast(`Updated ${payload.pc9}`, 'success');
+      return;
+    }
+
     const newId = `man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const baseStages = buildEmptyStages(payload.brand, payload.category);
+    if (payload.awbNumber && baseStages.awb) {
+      baseStages.awb = { checked: true, date: timestamp, updatedBy: actor };
+    }
 
     const newItem: SampleItem = {
       id: newId,
@@ -632,14 +771,14 @@ export default function App() {
       gender: payload.gender,
       color: payload.color,
       fabric: payload.fabric,
-      faCode: extractFaCode(payload.fabric),
+      faCode: payload.faCode || extractFaCode(payload.fabric),
       sampleType: payload.sampleType,
       size: payload.size,
       qty: payload.qty,
       deadline: payload.deadline,
       merchandiser: payload.merchandiser,
-      awbNumber: '',
-      stages: buildEmptyStages(payload.brand, payload.category),
+      awbNumber: payload.awbNumber,
+      stages: baseStages,
       lastUpdatedBy: actor,
       lastUpdatedAt: timestamp,
     };
@@ -700,53 +839,52 @@ export default function App() {
   const handleExcelFile = async (file: File) => {
     try {
       const actor = currentUser || 'Team';
-      const parsed = await parseExcelRequisitionFile(file, items, actor);
-      if (parsed.newItems.length === 0) {
-        showToast(
-          parsed.skippedCount > 0
-            ? `All ${parsed.skippedCount} rows already exist in the tracker.`
-            : 'No sample rows were found in this file.',
-          'info',
-        );
-        return;
-      }
-
-      const { nextActivity } = commitState(
-        (prev) => [...parsed.newItems, ...prev],
-        `${actor} imported ${parsed.newItems.length} samples from ${file.name}`,
-      );
-
-      const startSort = Math.max(1, 400000 - parsed.newItems.length * 10);
-      runCloudWrite(async () => {
-        await batchCreateSamplesInCloud(
-          workspaceId,
-          SHARED_OWNER_ID,
-          parsed.newItems,
-          startSort,
-          false,
-        );
-        if (nextActivity) {
-          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
-        }
-      });
-
-      if (parsed.lastBrand && parsed.lastCategory) {
-        setActiveBrand(parsed.lastBrand);
-        setActiveCategory(parsed.lastCategory);
-      }
-      setUploadOpen(false);
-      showToast(
-        `Imported ${parsed.newItems.length} samples${
-          parsed.skippedCount > 0 ? ` (${parsed.skippedCount} duplicates skipped)` : ''
-        }`,
-        'success',
-      );
+      const parsed = await parseExcelWorkbookForReview(file, items, actor);
+      setPendingImportReview(parsed);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Unable to parse Excel file.',
         'error',
       );
     }
+  };
+
+  const handleConfirmImportReview = (drafts: ReviewDraftItem[], fileName: string) => {
+    const actor = currentUser || 'Team';
+    const sortedDrafts = sortDraftsDateWise(drafts);
+    const newItems = buildSampleItemsFromDrafts(sortedDrafts, actor);
+    if (newItems.length === 0) {
+      showToast('Select at least one row with a PC9 code to add.', 'info');
+      return;
+    }
+
+    const { nextActivity } = commitState(
+      (prev) => [...newItems, ...prev],
+      `${actor} imported ${newItems.length} samples from ${fileName}`,
+    );
+
+    const startSort = Math.max(1, 400000 - newItems.length * 10);
+    runCloudWrite(async () => {
+      await batchCreateSamplesInCloud(
+        workspaceId,
+        SHARED_OWNER_ID,
+        newItems,
+        startSort,
+        false,
+      );
+      if (nextActivity) {
+        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+    });
+
+    const firstImported = newItems[0];
+    if (firstImported) {
+      setActiveBrand(firstImported.brand);
+      setActiveCategory(firstImported.category);
+    }
+    setPendingImportReview(null);
+    setUploadOpen(false);
+    showToast(`Added ${newItems.length} reviewed samples from ${fileName}`, 'success');
   };
 
   const handleExportView = () => {
@@ -790,6 +928,9 @@ export default function App() {
     const { nextItems } = commitState((prev) =>
       reorderSampleItems(prev, draggedId, targetId),
     );
+    if (organizeMode !== 'custom') {
+      handleChangeOrganizeMode('custom');
+    }
     runCloudWrite(async () => {
       await updateSamplesSortOrderInCloud(workspaceId, nextItems);
     });
@@ -918,7 +1059,23 @@ export default function App() {
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="organize-mode" className="sr-only">
+                Organize samples by
+              </label>
+              <select
+                id="organize-mode"
+                value={organizeMode}
+                onChange={(e) => handleChangeOrganizeMode(e.target.value as OrganizeMode)}
+                className="rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <option value="date">Date-Wise (Deadline)</option>
+                <option value="pc5">Group by PC5</option>
+                <option value="sample_type">Group by Sample Type</option>
+                <option value="merchandiser">Group by Merchandiser</option>
+                <option value="custom">Custom Order (Drag)</option>
+              </select>
+
               <label htmlFor="status-filter" className="sr-only">
                 Filter by completion status
               </label>
@@ -1022,7 +1179,7 @@ export default function App() {
                 )}
               </div>
             </div>
-          ) : (
+          ) : organizeMode === 'custom' ? (
             visibleItems.map((item) => (
               <SampleCard
                 key={item.id}
@@ -1035,6 +1192,7 @@ export default function App() {
                 onToggleStage={handleToggleStage}
                 onUpdateStageDate={handleUpdateStageDate}
                 onSaveAwb={handleSaveAwb}
+                onEditItem={(target) => setEditingItem(target)}
                 onDeleteItem={(id) => {
                   const found = items.find((i) => i.id === id) || null;
                   setDeleteTarget(found);
@@ -1048,6 +1206,55 @@ export default function App() {
                 }}
               />
             ))
+          ) : (
+            <div className="space-y-4">
+              {groupedSamples.map((group) => {
+                const selectedInGroup = group.items.filter((i) => selectedIds.has(i.id)).length;
+                const allInGroupSelected =
+                  group.items.length > 0 && selectedInGroup === group.items.length;
+                const someInGroupSelected = selectedInGroup > 0;
+
+                return (
+                  <SampleGroupSection
+                    key={group.key}
+                    group={group}
+                    mode={organizeMode}
+                    isCollapsed={collapsedGroups.has(group.key)}
+                    allSelected={allInGroupSelected}
+                    someSelected={someInGroupSelected}
+                    onToggleCollapse={() => handleToggleGroupCollapse(group.key)}
+                    onToggleSelectGroup={() => handleToggleSelectGroup(group.items)}
+                  >
+                    {group.items.map((item) => (
+                      <SampleCard
+                        key={item.id}
+                        item={item}
+                        isSelected={selectedIds.has(item.id)}
+                        isExpanded={expandedIds.has(item.id)}
+                        isDragTarget={dragOverId === item.id && draggedId !== item.id}
+                        onToggleSelect={handleToggleSelect}
+                        onToggleExpand={handleToggleExpand}
+                        onToggleStage={handleToggleStage}
+                        onUpdateStageDate={handleUpdateStageDate}
+                        onSaveAwb={handleSaveAwb}
+                        onEditItem={(target) => setEditingItem(target)}
+                        onDeleteItem={(id) => {
+                          const found = items.find((i) => i.id === id) || null;
+                          setDeleteTarget(found);
+                        }}
+                        onDragStart={(id) => setDraggedId(id)}
+                        onDragOverItem={(id) => setDragOverId(id)}
+                        onDropOnItem={handleDropOnItem}
+                        onDragEnd={() => {
+                          setDraggedId(null);
+                          setDragOverId(null);
+                        }}
+                      />
+                    ))}
+                  </SampleGroupSection>
+                );
+              })}
+            </div>
           )}
         </section>
       </main>
@@ -1068,12 +1275,24 @@ export default function App() {
       />
 
       <AddSampleModal
-        isOpen={addModalOpen}
+        isOpen={addModalOpen || Boolean(editingItem)}
+        editingItem={editingItem}
         defaultBrand={activeBrand}
         defaultCategory={activeCategoryConfig.id}
         defaultMerchandiser={currentUser}
-        onClose={() => setAddModalOpen(false)}
-        onSubmit={handleAddSample}
+        onClose={() => {
+          setAddModalOpen(false);
+          setEditingItem(null);
+        }}
+        onSubmit={handleSaveSample}
+      />
+
+      <ImportReviewModal
+        reviewData={pendingImportReview}
+        existingItems={items}
+        currentUser={currentUser}
+        onCancel={() => setPendingImportReview(null)}
+        onConfirmImport={handleConfirmImportReview}
       />
 
       <SyncSettingsModal

@@ -83,7 +83,7 @@ export function UploadRequisitionPanel({
           Drop your Excel requisition sheet here
         </p>
         <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-          Supports .xlsx, .xls, and .csv · Duplicate PC9 entries in the same category are skipped automatically
+          Supports .xlsx, .xls, and .csv · Opens a review popup so you can inspect and adjust every row before adding
         </p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
           <button

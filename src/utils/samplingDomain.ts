@@ -4,6 +4,7 @@ import type {
   CategoryId,
   GllMetric,
   ItemProgress,
+  OrganizeMode,
   SampleItem,
   StageDefinition,
   StageProgressEntry,
@@ -129,6 +130,13 @@ export function extractFaCode(fabricStr: string): string {
 
 export function normalizeExcelDate(val: unknown): string {
   if (val === undefined || val === null || val === '') return '';
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return val.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: '2-digit',
+    });
+  }
   if (typeof val === 'number' && val > 20000 && val < 70000) {
     const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
     return dt.toLocaleDateString('en-GB', {
@@ -137,34 +145,80 @@ export function normalizeExcelDate(val: unknown): string {
       year: '2-digit',
     });
   }
-  return String(val).trim();
+  const str = String(val).trim();
+  if (/^\d{5}$/.test(str)) {
+    const serial = Number(str);
+    if (serial > 20000 && serial < 70000) {
+      const dt = new Date(Math.round((serial - 25569) * 86400 * 1000));
+      return dt.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: '2-digit',
+      });
+    }
+  }
+  return str;
+}
+
+export function parseQtyValue(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Math.max(1, Math.min(100000, Math.round(val)));
+  }
+  const match = String(val ?? '').match(/\d+/);
+  if (!match) return 1;
+  const parsed = parseInt(match[0], 10);
+  if (Number.isNaN(parsed) || parsed < 1) return 1;
+  return Math.min(100000, parsed);
+}
+
+export function mergeStagesForCategory(
+  brand: BrandId,
+  category: CategoryId,
+  existingStages?: Record<string, StageProgressEntry>,
+): Record<string, StageProgressEntry> {
+  const base = buildEmptyStages(brand, category);
+  if (!existingStages) return base;
+  for (const stageId of Object.keys(base)) {
+    const prev = existingStages[stageId];
+    if (prev) {
+      base[stageId] = {
+        checked: Boolean(prev.checked),
+        date: prev.date || '',
+        updatedBy: prev.updatedBy || '',
+      };
+    }
+  }
+  return base;
 }
 
 export function detectBrandAndCategory(
   buyerText: string,
   sampleTypeText: string,
+  explicitCategoryText = '',
 ): { brand: BrandId; category: CategoryId } {
   const b = String(buyerText || '').toLowerCase();
   const s = String(sampleTypeText || '').toLowerCase();
+  const c = String(explicitCategoryText || '').toLowerCase();
+  const combined = `${c} ${s}`.trim();
 
   let brand: BrandId = 'levis';
-  if (b.includes('orbico')) brand = 'orbico';
-  else if (b.includes('liverpool')) brand = 'liverpool';
+  if (/\borbico\b/i.test(b) || b.includes('orbico')) brand = 'orbico';
+  else if (/\bliverpool\b/i.test(b) || b.includes('liverpool')) brand = 'liverpool';
   else brand = 'levis';
 
   let category: CategoryId = 'general';
   if (brand === 'levis') {
-    if (s.includes('gll') || s.includes('lf') || s.includes('ms') || s.includes('merch')) {
+    if (/\b(gll|lf|ms|merch(?:ant|andising)?)\b/i.test(combined)) {
       category = 'gll_lf_ms';
-    } else if (s.includes('proto') || s.includes('on-site') || s.includes('onsite')) {
+    } else if (/\b(proto|on-?site)\b/i.test(combined)) {
       category = 'proto';
     } else {
       category = 'general';
     }
   } else {
-    if (s.includes('cs') || s.includes('sms') || s.includes('salesman')) {
+    if (/\b(cs|sms|salesman)\b/i.test(combined)) {
       category = 'cs_sms';
-    } else if (s.includes('proto')) {
+    } else if (/\bproto\b/i.test(combined)) {
       category = 'proto';
     } else {
       category = 'general';
@@ -220,6 +274,262 @@ export function filterSamples(
     }
     return true;
   });
+}
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  sept: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function expandTwoDigitYear(yearNum: number): number {
+  if (yearNum >= 100) return yearNum;
+  return yearNum >= 70 ? 1900 + yearNum : 2000 + yearNum;
+}
+
+export function parseFlexibleDateTimestamp(raw: string): number | null {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ');
+  if (!cleaned || /^(tbd|n\/?a|-|none|pending)$/i.test(cleaned)) {
+    return null;
+  }
+
+  // ISO format: YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = cleaned.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]) - 1;
+    const d = Number(isoMatch[3]);
+    if (m >= 0 && m <= 11 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m, d);
+    }
+  }
+
+  // DD Mon YY(YY) or DD-Mon-YY(YY) (e.g. "17 Dec 26", "10-Apr-26")
+  const dmyTextMatch = cleaned.match(/^(\d{1,2})[\s/-]+([a-zA-Z]{3,9})(?:[\s/-]+(\d{2,4}))?$/);
+  if (dmyTextMatch) {
+    const d = Number(dmyTextMatch[1]);
+    const monKey = dmyTextMatch[2].slice(0, 3).toLowerCase();
+    const m = MONTH_INDEX[monKey];
+    if (m !== undefined && d >= 1 && d <= 31) {
+      const y = dmyTextMatch[3]
+        ? expandTwoDigitYear(Number(dmyTextMatch[3]))
+        : new Date().getFullYear();
+      return Date.UTC(y, m, d);
+    }
+  }
+
+  // Mon DD YY(YY) (e.g. "Dec 17 2026")
+  const mdyTextMatch = cleaned.match(/^([a-zA-Z]{3,9})[\s/-]+(\d{1,2})(?:[\s/-]+(\d{2,4}))?$/);
+  if (mdyTextMatch) {
+    const monKey = mdyTextMatch[1].slice(0, 3).toLowerCase();
+    const m = MONTH_INDEX[monKey];
+    const d = Number(mdyTextMatch[2]);
+    if (m !== undefined && d >= 1 && d <= 31) {
+      const y = mdyTextMatch[3]
+        ? expandTwoDigitYear(Number(mdyTextMatch[3]))
+        : new Date().getFullYear();
+      return Date.UTC(y, m, d);
+    }
+  }
+
+  // Numeric DD/MM/YY(YY) or MM/DD/YY(YY)
+  const numericMatch = cleaned.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (numericMatch) {
+    const a = Number(numericMatch[1]);
+    const b = Number(numericMatch[2]);
+    const y = expandTwoDigitYear(Number(numericMatch[3]));
+    // Prefer DD/MM unless second part > 12 (clearly MM/DD)
+    const isMonthFirst = a <= 12 && b > 12;
+    const d = isMonthFirst ? b : a;
+    const m = (isMonthFirst ? a : b) - 1;
+    if (m >= 0 && m <= 11 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m, d);
+    }
+  }
+
+  const fallback = Date.parse(cleaned);
+  if (!Number.isNaN(fallback)) {
+    const dt = new Date(fallback);
+    return Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+  }
+  return null;
+}
+
+export function formatCanonicalDateLabel(raw: string): string {
+  const ts = parseFlexibleDateTimestamp(raw);
+  if (ts !== null) {
+    const dt = new Date(ts);
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    const mon = SHORT_MONTHS[dt.getUTCMonth()];
+    const yy = String(dt.getUTCFullYear()).slice(-2);
+    return `${dd} ${mon} ${yy}`;
+  }
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /^(tbd|n\/?a|-|none|pending)$/i.test(trimmed)) {
+    return 'No Deadline / TBD';
+  }
+  return trimmed;
+}
+
+function compareByDeadlineThenCode(
+  a: { deadline: string; pc5: string; pc9: string },
+  b: { deadline: string; pc5: string; pc9: string },
+): number {
+  const ta = parseFlexibleDateTimestamp(a.deadline);
+  const tb = parseFlexibleDateTimestamp(b.deadline);
+  if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+  if (ta !== null && tb === null) return -1;
+  if (ta === null && tb !== null) return 1;
+  const pc5Cmp = a.pc5.localeCompare(b.pc5, undefined, { numeric: true, sensitivity: 'base' });
+  if (pc5Cmp !== 0) return pc5Cmp;
+  return a.pc9.localeCompare(b.pc9, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function sortDraftsDateWise(drafts: ReviewDraftItem[]): ReviewDraftItem[] {
+  return [...drafts].sort((a, b) => {
+    const ta = parseFlexibleDateTimestamp(a.deadline);
+    const tb = parseFlexibleDateTimestamp(b.deadline);
+    if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+    if (ta !== null && tb === null) return -1;
+    if (ta === null && tb !== null) return 1;
+    if (a.brand !== b.brand) return a.brand.localeCompare(b.brand);
+    if (a.category !== b.category) return a.category.localeCompare(b.category);
+    const pc5Cmp = a.pc5.localeCompare(b.pc5, undefined, { numeric: true, sensitivity: 'base' });
+    if (pc5Cmp !== 0) return pc5Cmp;
+    return a.pc9.localeCompare(b.pc9, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+export interface SampleGroup {
+  key: string;
+  label: string;
+  items: SampleItem[];
+  completedCount: number;
+  totalQty: number;
+  sortValue: number;
+}
+
+export function groupAndOrganizeSamples(
+  items: SampleItem[],
+  mode: OrganizeMode,
+): SampleGroup[] {
+  if (items.length === 0) return [];
+
+  if (mode === 'custom') {
+    const completedCount = items.filter((i) => {
+      const p = getItemProgress(i);
+      return p.total > 0 && p.done === p.total;
+    }).length;
+    const totalQty = items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
+    return [
+      {
+        key: 'custom',
+        label: 'All Samples',
+        items,
+        completedCount,
+        totalQty,
+        sortValue: 0,
+      },
+    ];
+  }
+
+  const buckets = new Map<string, { label: string; sortValue: number; items: SampleItem[] }>();
+
+  for (const item of items) {
+    let key = '';
+    let label = '';
+    let sortValue = Number.MAX_SAFE_INTEGER;
+
+    if (mode === 'date') {
+      const ts = parseFlexibleDateTimestamp(item.deadline);
+      label = formatCanonicalDateLabel(item.deadline);
+      key = ts !== null ? `date_${ts}` : `date_raw_${label.toLowerCase()}`;
+      sortValue = ts !== null ? ts : label === 'No Deadline / TBD' ? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER - 1;
+    } else if (mode === 'pc5') {
+      label = item.pc5.trim() || 'Unassigned PC5';
+      key = `pc5_${label.toLowerCase()}`;
+    } else if (mode === 'sample_type') {
+      label = item.sampleType.trim() || 'General Sample';
+      key = `type_${label.toLowerCase()}`;
+    } else if (mode === 'merchandiser') {
+      label = item.merchandiser.trim() || 'Unassigned';
+      key = `merch_${label.toLowerCase()}`;
+    }
+
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      buckets.set(key, { label, sortValue, items: [item] });
+    }
+  }
+
+  const groups: SampleGroup[] = Array.from(buckets.entries()).map(([key, bucket]) => {
+    const sortedItems = [...bucket.items].sort((a, b) => {
+      if (mode === 'date') {
+        const pc5Cmp = a.pc5.localeCompare(b.pc5, undefined, { numeric: true, sensitivity: 'base' });
+        if (pc5Cmp !== 0) return pc5Cmp;
+        return a.pc9.localeCompare(b.pc9, undefined, { numeric: true, sensitivity: 'base' });
+      }
+      return compareByDeadlineThenCode(a, b);
+    });
+
+    const completedCount = sortedItems.filter((i) => {
+      const p = getItemProgress(i);
+      return p.total > 0 && p.done === p.total;
+    }).length;
+    const totalQty = sortedItems.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
+
+    return {
+      key,
+      label: bucket.label,
+      items: sortedItems,
+      completedCount,
+      totalQty,
+      sortValue: bucket.sortValue,
+    };
+  });
+
+  if (mode === 'date') {
+    groups.sort((a, b) => {
+      if (a.sortValue !== b.sortValue) return a.sortValue - b.sortValue;
+      return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' });
+    });
+  } else {
+    groups.sort((a, b) =>
+      a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+  }
+
+  return groups;
 }
 
 export function computeGllSummaryMetrics(items: SampleItem[]): GllMetric[] {
@@ -318,11 +628,133 @@ export function reorderSampleItems(
   return next;
 }
 
+export interface ReviewDraftItem {
+  draftId: string;
+  sourceRowNumber: number;
+  sheetName: string;
+  selected: boolean;
+  isDuplicate: boolean;
+  brand: BrandId;
+  category: CategoryId;
+  pc5: string;
+  pc9: string;
+  gender: string;
+  color: string;
+  fabric: string;
+  faCode: string;
+  sampleType: string;
+  size: string;
+  qty: number;
+  deadline: string;
+  merchandiser: string;
+  awbNumber: string;
+}
+
 export interface ParsedRequisitionResult {
   newItems: SampleItem[];
+  reviewDrafts: ReviewDraftItem[];
   skippedCount: number;
   lastBrand: BrandId | null;
   lastCategory: CategoryId | null;
+  detectedBuyer: string;
+  detectedMerchandiser: string;
+  detectedDate: string;
+}
+
+function normalizeHeaderCell(cell: unknown): string {
+  return String(cell ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function extractInlineMetaValue(row: unknown[], labelPattern: RegExp): string {
+  const idx = row.findIndex((c) => labelPattern.test(String(c ?? '')));
+  if (idx === -1) return '';
+
+  const sameCell = String(row[idx] ?? '');
+  const afterColon = sameCell.replace(labelPattern, '').trim();
+  if (afterColon) return afterColon;
+
+  for (let offset = 1; offset <= 3; offset++) {
+    const candidate = row[idx + offset];
+    if (candidate !== undefined && candidate !== null && String(candidate).trim() !== '') {
+      const str = String(candidate).trim();
+      if (!/:\s*$/.test(str)) {
+        return normalizeExcelDate(candidate);
+      }
+      break;
+    }
+  }
+  return '';
+}
+
+function findColumnIndex(
+  headers: string[],
+  exactPatterns: RegExp[],
+  fallbackPatterns: RegExp[],
+  excludeIdx: Set<number>,
+): number {
+  for (const pattern of exactPatterns) {
+    const idx = headers.findIndex((h, i) => !excludeIdx.has(i) && h !== '' && pattern.test(h));
+    if (idx !== -1) return idx;
+  }
+  for (const pattern of fallbackPatterns) {
+    const idx = headers.findIndex((h, i) => !excludeIdx.has(i) && h !== '' && pattern.test(h));
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+export function isDuplicateSample(
+  brand: BrandId,
+  category: CategoryId,
+  pc9: string,
+  existingItems: SampleItem[],
+): boolean {
+  const needle = pc9.trim().toLowerCase();
+  if (!needle) return false;
+  return existingItems.some(
+    (item) =>
+      item.brand === brand &&
+      item.category === category &&
+      item.pc9.trim().toLowerCase() === needle,
+  );
+}
+
+export function buildSampleItemsFromDrafts(
+  drafts: ReviewDraftItem[],
+  actorName: string,
+  timestamp = nowLocalInput(),
+): SampleItem[] {
+  return drafts
+    .filter((d) => d.selected && d.pc9.trim().length > 0)
+    .map((d, idx) => {
+      const pc9 = d.pc9.trim();
+      const fabric = d.fabric.trim();
+      const faCode = d.faCode.trim() || extractFaCode(fabric);
+      return {
+        id: `imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        brand: d.brand,
+        category: d.category,
+        pc5: d.pc5.trim() || pc9.split('-')[0] || 'N/A',
+        pc9,
+        gender: d.gender.trim() || 'Men',
+        color: d.color.trim() || 'TBD',
+        fabric,
+        faCode: faCode || 'N/A',
+        sampleType: d.sampleType.trim() || 'Development Sample',
+        size: d.size.trim() || '32X32',
+        qty: parseQtyValue(d.qty),
+        deadline: d.deadline.trim() || 'TBD',
+        merchandiser: d.merchandiser.trim() || actorName || 'Team',
+        awbNumber: d.awbNumber.trim(),
+        stages: buildEmptyStages(d.brand, d.category),
+        lastUpdatedBy: actorName || 'Team',
+        lastUpdatedAt: timestamp,
+      };
+    });
 }
 
 export function parseRequisitionRows(
@@ -330,36 +762,37 @@ export function parseRequisitionRows(
   existingItems: SampleItem[],
   actorName: string,
   timestamp = nowLocalInput(),
+  sheetName = 'Sheet1',
 ): ParsedRequisitionResult {
   let detectedBuyer = '';
   let detectedMerchandiser = '';
   let detectedDate = '';
   let headerIdx = -1;
 
-  for (let r = 0; r < Math.min(rows.length, 20); r++) {
+  const scanLimit = Math.min(rows.length, 50);
+  for (let r = 0; r < scanLimit; r++) {
     const row = rows[r] || [];
-    const rowStr = row.map((cell) => String(cell ?? '').trim()).join(' ');
-    if (!detectedBuyer && /buyer\s*:/i.test(rowStr)) {
-      const idx = row.findIndex((c) => /buyer\s*:/i.test(String(c ?? '')));
-      detectedBuyer = String(row[idx + 1] || row[idx] || '')
-        .replace(/buyer\s*:/i, '')
-        .trim();
+    if (!detectedBuyer) {
+      detectedBuyer = extractInlineMetaValue(row, /(?:^|\b)(?:buyer|brand|customer)\s*:/i);
     }
-    if (!detectedMerchandiser && /merchandiser\s*:/i.test(rowStr)) {
-      const idx = row.findIndex((c) => /merchandiser\s*:/i.test(String(c ?? '')));
-      detectedMerchandiser = String(row[idx + 1] || row[idx] || '')
-        .replace(/merchandiser\s*:/i, '')
-        .trim();
+    if (!detectedMerchandiser) {
+      detectedMerchandiser = extractInlineMetaValue(row, /(?:^|\b)(?:merchandiser|merch)\s*:/i);
     }
-    if (!detectedDate && /date\s*:/i.test(rowStr)) {
-      const idx = row.findIndex((c) => /date\s*:/i.test(String(c ?? '')));
-      detectedDate = normalizeExcelDate(row[idx + 1] || '');
+    if (!detectedDate) {
+      detectedDate = extractInlineMetaValue(
+        row,
+        /(?:^|\b)(?:req\.?\s*date|target\s*date|deadline|date)\s*:/i,
+      );
     }
-    const lowerCells = row.map((c) => String(c ?? '').toLowerCase().trim());
-    if (
-      lowerCells.some((c) => c === 'pc5' || c.includes('pc5')) &&
-      lowerCells.some((c) => c === 'pc9' || c.includes('pc9'))
-    ) {
+
+    const lowerCells = row.map(normalizeHeaderCell);
+    const hasPc9 = lowerCells.some(
+      (c) => /^pc[\s_-]*9\b/.test(c) || c === 'sku' || c.includes('pc9'),
+    );
+    const hasPc5OrStyle = lowerCells.some(
+      (c) => /^pc[\s_-]*5\b/.test(c) || c === 'style' || c === 'style #' || c === 'style no' || c.includes('pc5'),
+    );
+    if (hasPc9 && (hasPc5OrStyle || lowerCells.some((c) => /color|finish|wash|fabric|qty|size|sample/.test(c)))) {
       headerIdx = r;
       break;
     }
@@ -369,91 +802,171 @@ export function parseRequisitionRows(
     throw new Error('Could not locate a PC5 / PC9 header row in this file.');
   }
 
-  const headers = (rows[headerIdx] || []).map((c) => String(c ?? '').toLowerCase().trim());
-  const col = (patterns: string[]) =>
-    headers.findIndex((h) => patterns.some((pattern) => h.includes(pattern)));
+  const rawHeaders = (rows[headerIdx] || []).map(normalizeHeaderCell);
+  const nextRow = rows[headerIdx + 1] || [];
+  const nextRowNormalized = nextRow.map(normalizeHeaderCell);
+  const looksLikeSubHeader =
+    nextRowNormalized.some((c) => c !== '') &&
+    !nextRowNormalized.some((c) => /^[a-z0-9]{3,6}-[a-z0-9]{3,6}$/i.test(c)) &&
+    nextRowNormalized.every((c) => c === '' || /^[a-z\s/#&()_-]{1,24}$/i.test(c)) &&
+    rawHeaders.some((h, i) => h === '' && nextRowNormalized[i] !== '');
 
-  const cPc5 = col(['pc5', 'style']);
-  const cPc9 = col(['pc9', 'sku']);
-  const cGender = col(['gender']);
-  const cColor = col(['color', 'finish', 'wash']);
-  const cFabric = col(['fabric', 'mill', 'fa']);
-  const cType = col(['sample type', 'type', 'category']);
-  const cSize = col(['size']);
-  const cQty = col(['qty', 'quantity', 'pcs']);
-  const cDeadline = col(['deadline', 'due', 'delivery', 'target']);
-  const cBuyer = col(['buyer', 'brand']);
-  const cMerch = col(['merchandiser', 'merch']);
+  const headers = looksLikeSubHeader
+    ? rawHeaders.map((h, i) => [h, nextRowNormalized[i] || ''].filter(Boolean).join(' ').trim())
+    : rawHeaders;
+
+  const dataStartRow = looksLikeSubHeader ? headerIdx + 2 : headerIdx + 1;
+  const usedCols = new Set<number>();
+  const claim = (exact: RegExp[], fallback: RegExp[]): number => {
+    const idx = findColumnIndex(headers, exact, fallback, usedCols);
+    if (idx !== -1) usedCols.add(idx);
+    return idx;
+  };
+
+  const cPc9 = claim([/^pc[\s_-]*9$/, /^sku$/], [/\bpc[\s_-]*9\b/, /\bsku\b/]);
+  const cPc5 = claim([/^pc[\s_-]*5$/, /^style(\s*(#|no\.?|code))?$/], [/\bpc[\s_-]*5\b/, /\bstyle\b/]);
+  const cBuyer = claim([/^buyer$/, /^brand$/, /^customer$/], [/\bbuyer\b/, /\bbrand\b/]);
+  const cCategory = claim([/^category$/, /^section$/, /^sub[\s_-]*category$/], [/\bcategory\b/]);
+  const cSampleType = claim(
+    [/^sample[\s_-]*type$/, /^req\.?[\s_-]*type$/, /^type$/],
+    [/\bsample[\s_-]*type\b/, /^(?!.*fabric)(?!.*wash).*\btype\b/],
+  );
+  const cGender = claim([/^gender$/, /^dept\.?$/, /^division$/], [/\bgender\b/]);
+  const cColor = claim(
+    [/^color$/, /^color\s*\/\s*finish$/, /^finish$/, /^wash\s*(name|color)?$/, /^colorway$/],
+    [/\bcolor\b/, /\bcolorway\b/, /^(?!.*review).*\bfinish\b/, /^(?!.*sent|.*complete|.*receive).*\bwash\b/],
+  );
+  const cFaCode = claim([/^fa[\s_-]*code$/, /^fa\s*#$/, /^fa$/], [/\bfa[\s_-]*code\b/, /\bfa\s*#\b/]);
+  const cFabric = claim(
+    [
+      /^fabric\s*(&|\/|and)?\s*fa(\s*code)?$/,
+      /^fabric\s*(&|\/|and)?\s*mill$/,
+      /^fabric$/,
+      /^mill$/,
+      /^fabric\s*(name|supplier|mill|code)$/,
+      /^fabrication$/,
+    ],
+    [/^(?!.*type).*\bfabric\b/, /\bmill\b/, /\bfabric\b/],
+  );
+  const cSize = claim([/^size$/, /^sample\s*size$/], [/\bsize\b/]);
+  const cQty = claim([/^qty\.?$/, /^quantity$/, /^pcs$/, /^req\.?\s*qty$/], [/\bqty\b/, /\bquantity\b/, /\bpcs\b/]);
+  const cDeadline = claim(
+    [/^deadline$/, /^due\s*date$/, /^target\s*date$/, /^delivery(\s*date)?$/, /^etd$/, /^ex-?factory$/],
+    [/\bdeadline\b/, /\bdue\b/, /\bdelivery\b/, /\btarget\b/, /\betd\b/],
+  );
+  const cMerch = claim([/^merchandiser$/, /^merch\.?$/], [/\bmerchandiser\b/, /\bmerch\b/]);
+  const cAwb = claim([/^awb$/, /^awb\s*(#|no\.?|number)$/], [/\bawb\b/]);
 
   const existingKeys = new Set(
-    existingItems.map((i) => `${i.brand}|${i.category}|${i.pc9.toLowerCase()}`),
+    existingItems.map((i) => `${i.brand}|${i.category}|${i.pc9.trim().toLowerCase()}`),
   );
+  const seenInFileKeys = new Set<string>();
 
-  const newItems: SampleItem[] = [];
+  const reviewDrafts: ReviewDraftItem[] = [];
   let skippedCount = 0;
-  let lastBrand: BrandId | null = null;
-  let lastCategory: CategoryId | null = null;
   let lastPc5 = '';
   let lastGender = '';
   let lastSampleType = '';
   let lastSize = '';
   let lastDeadline = '';
+  let lastFabric = '';
+  let lastBuyer = '';
+  let lastCategoryText = '';
 
-  for (let r = headerIdx + 1; r < rows.length; r++) {
+  const cellText = (row: unknown[], colIdx: number): string =>
+    colIdx >= 0 ? String(row[colIdx] ?? '').replace(/\r\n/g, '\n').trim() : '';
+
+  for (let r = dataStartRow; r < rows.length; r++) {
     const row = rows[r] || [];
-    const pc9 = cPc9 >= 0 ? String(row[cPc9] ?? '').trim() : '';
-    const rawPc5 = cPc5 >= 0 ? String(row[cPc5] ?? '').trim() : '';
-    if (!pc9 || /^total/i.test(pc9) || /^total/i.test(rawPc5)) continue;
+    const pc9 = cellText(row, cPc9);
+    const rawPc5 = cellText(row, cPc5);
+    const nonEmptyCount = row.filter((c) => String(c ?? '').trim() !== '').length;
+    if (nonEmptyCount === 0) continue;
+    if (!pc9 || /^total\b/i.test(pc9) || /^total\b/i.test(rawPc5) || /^grand\s+total/i.test(pc9)) {
+      continue;
+    }
+    if (/^pc[\s_-]*9$/i.test(pc9)) continue;
 
+    const isContinuationRow = !rawPc5 && Boolean(lastPc5);
     if (rawPc5) lastPc5 = rawPc5;
-    const rawGender = cGender >= 0 ? String(row[cGender] ?? '').trim() : '';
+
+    const rawGender = cellText(row, cGender);
     if (rawGender) lastGender = rawGender;
-    const rawType = cType >= 0 ? String(row[cType] ?? '').trim() : '';
+    const rawType = cellText(row, cSampleType);
     if (rawType) lastSampleType = rawType;
-    const rawSize = cSize >= 0 ? String(row[cSize] ?? '').trim() : '';
+    const rawSize = cellText(row, cSize);
     if (rawSize) lastSize = rawSize;
     const rawDeadline = cDeadline >= 0 ? normalizeExcelDate(row[cDeadline]) : '';
     if (rawDeadline) lastDeadline = rawDeadline;
+    const rawFabric = cellText(row, cFabric);
+    if (rawFabric) lastFabric = rawFabric;
+    const rawBuyer = cellText(row, cBuyer);
+    if (rawBuyer) lastBuyer = rawBuyer;
+    const rawCategory = cellText(row, cCategory);
+    if (rawCategory) lastCategoryText = rawCategory;
 
-    const color = cColor >= 0 ? String(row[cColor] ?? '').trim() : 'TBD';
-    const fabric = cFabric >= 0 ? String(row[cFabric] ?? '').trim() : '';
-    const qtyVal = cQty >= 0 ? parseInt(String(row[cQty] ?? ''), 10) || 1 : 1;
-    const rowBuyer = (cBuyer >= 0 ? String(row[cBuyer] ?? '').trim() : '') || detectedBuyer;
-    const rowMerch = (cMerch >= 0 ? String(row[cMerch] ?? '').trim() : '') || detectedMerchandiser;
+    const color = cellText(row, cColor) || 'TBD';
+    const fabric = rawFabric || (isContinuationRow ? lastFabric : '');
+    const explicitFa = cellText(row, cFaCode);
+    const faCode = explicitFa || extractFaCode(fabric);
+    const resolvedFabric = fabric || explicitFa;
+    const qtyVal = cQty >= 0 ? parseQtyValue(row[cQty]) : 1;
+    const rowBuyer = rawBuyer || lastBuyer || detectedBuyer;
+    const rowMerch = cellText(row, cMerch) || detectedMerchandiser || actorName || 'Team';
+    const rowAwb = cellText(row, cAwb);
+    const resolvedSampleType = rawType || (isContinuationRow ? lastSampleType : '') || 'Development Sample';
+    const resolvedCategoryText = rawCategory || (isContinuationRow ? lastCategoryText : '');
 
-    const { brand, category } = detectBrandAndCategory(rowBuyer, lastSampleType);
+    const { brand, category } = detectBrandAndCategory(
+      rowBuyer,
+      resolvedSampleType,
+      resolvedCategoryText,
+    );
+
     const dedupeKey = `${brand}|${category}|${pc9.toLowerCase()}`;
-    if (existingKeys.has(dedupeKey)) {
+    const duplicate = existingKeys.has(dedupeKey) || seenInFileKeys.has(dedupeKey);
+    if (duplicate) {
       skippedCount++;
-      continue;
+    } else {
+      seenInFileKeys.add(dedupeKey);
     }
-    existingKeys.add(dedupeKey);
 
-    newItems.push({
-      id: `imp_${Date.now()}_${r}_${Math.random().toString(36).slice(2, 6)}`,
+    reviewDrafts.push({
+      draftId: `draft_${r}_${Math.random().toString(36).slice(2, 7)}`,
+      sourceRowNumber: r + 1,
+      sheetName,
+      selected: !duplicate,
+      isDuplicate: duplicate,
       brand,
       category,
-      pc5: lastPc5 || pc9.split('-')[0] || 'N/A',
+      pc5: rawPc5 || (isContinuationRow ? lastPc5 : '') || pc9.split('-')[0] || 'N/A',
       pc9,
-      gender: lastGender || 'Men',
+      gender: rawGender || (isContinuationRow ? lastGender : '') || 'Men',
       color,
-      fabric,
-      faCode: extractFaCode(fabric),
-      sampleType: lastSampleType || 'Development Sample',
-      size: lastSize || '32X32',
+      fabric: resolvedFabric,
+      faCode: faCode || 'N/A',
+      sampleType: resolvedSampleType,
+      size: rawSize || (isContinuationRow ? lastSize : '') || '32X32',
       qty: qtyVal,
-      deadline: lastDeadline || detectedDate || 'TBD',
-      merchandiser: rowMerch || actorName,
-      awbNumber: '',
-      stages: buildEmptyStages(brand, category),
-      lastUpdatedBy: actorName,
-      lastUpdatedAt: timestamp,
+      deadline: rawDeadline || (isContinuationRow ? lastDeadline : '') || detectedDate || 'TBD',
+      merchandiser: rowMerch,
+      awbNumber: rowAwb,
     });
-    lastBrand = brand;
-    lastCategory = category;
   }
 
-  return { newItems, skippedCount, lastBrand, lastCategory };
+  const newItems = buildSampleItemsFromDrafts(reviewDrafts, actorName, timestamp);
+  const lastAdded = newItems[newItems.length - 1];
+
+  return {
+    newItems,
+    reviewDrafts,
+    skippedCount,
+    lastBrand: lastAdded?.brand ?? null,
+    lastCategory: lastAdded?.category ?? null,
+    detectedBuyer,
+    detectedMerchandiser,
+    detectedDate,
+  };
 }
 
 export function createSeedItems(): SampleItem[] {
