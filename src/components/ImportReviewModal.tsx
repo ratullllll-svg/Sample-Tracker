@@ -203,9 +203,9 @@ export function ImportReviewModal({
       aria-modal="true"
       aria-labelledby="import-review-title"
       data-testid="import-review-modal"
-      className="fixed inset-0 z-50 bg-slate-950/45 dark:bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/45 dark:bg-slate-950/70 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="liquid-modal rounded-3xl w-full max-w-[97vw] 2xl:max-w-[1560px] max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="liquid-modal rounded-t-3xl sm:rounded-3xl w-full max-w-full sm:max-w-[97vw] 2xl:max-w-[1560px] max-h-[94vh] sm:max-h-[92vh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
         <div className="px-5 py-4 border-b border-slate-900/8 dark:border-white/10 flex items-start justify-between gap-4 shrink-0">
           <div className="flex items-start gap-3 min-w-0">
             <span className="p-2 rounded-2xl bg-slate-900/5 dark:bg-white/10 text-slate-700 dark:text-slate-200 shrink-0">
@@ -354,7 +354,212 @@ export function ImportReviewModal({
               No rows remaining. Click <strong>Add Row</strong> to create one manually or cancel.
             </div>
           ) : (
-            <table className="w-full min-w-[1480px] border-separate border-spacing-y-2 text-left">
+            <>
+              <div className="md:hidden space-y-3">
+                {visibleDrafts.map((row) => {
+                  const isDup = Boolean(duplicateMap.get(row.draftId));
+                  const missingPc9 = row.pc9.trim().length === 0;
+                  const categories = BRANDS[row.brand].categories;
+                  return (
+                    <div
+                      key={row.draftId}
+                      className={`liquid-tile rounded-2xl p-3.5 space-y-2.5 ${
+                        !row.selected
+                          ? 'opacity-55'
+                          : isDup
+                            ? 'border-amber-500/40 bg-amber-500/[0.07]'
+                            : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-900/8 dark:border-white/10">
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={row.selected}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { selected: e.target.checked })
+                            }
+                            aria-label={`Include row ${row.sourceRowNumber} (mobile)`}
+                            className="w-4 h-4 rounded accent-slate-900 dark:accent-white"
+                          />
+                          <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
+                            Row #{row.sourceRowNumber}
+                          </span>
+                          {missingPc9 ? (
+                            <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              Need PC9
+                            </span>
+                          ) : isDup ? (
+                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              Duplicate
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Ready
+                            </span>
+                          )}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRow(row.draftId)}
+                          aria-label={`Remove row ${row.sourceRowNumber} (mobile)`}
+                          className="p-2 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Brand
+                          </span>
+                          <select
+                            value={row.brand}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { brand: e.target.value as BrandId })
+                            }
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          >
+                            {BRAND_ORDER.map((brandId) => (
+                              <option key={brandId} value={brandId}>
+                                {BRANDS[brandId].name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Category
+                          </span>
+                          <select
+                            value={row.category}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { category: e.target.value as CategoryId })
+                            }
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          >
+                            {categories.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            PC5
+                          </span>
+                          <input
+                            type="text"
+                            value={row.pc5}
+                            onChange={(e) => updateDraft(row.draftId, { pc5: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm font-mono`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            PC9 *
+                          </span>
+                          <input
+                            type="text"
+                            value={row.pc9}
+                            onChange={(e) => updateDraft(row.draftId, { pc9: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm font-mono ${
+                              missingPc9 ? 'border-rose-500 ring-1 ring-rose-500/30' : ''
+                            }`}
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Color / Finish
+                          </span>
+                          <input
+                            type="text"
+                            value={row.color}
+                            onChange={(e) => updateDraft(row.draftId, { color: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Fabric / Mill
+                          </span>
+                          <input
+                            type="text"
+                            value={row.fabric}
+                            onChange={(e) => updateDraft(row.draftId, { fabric: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            FA Code
+                          </span>
+                          <input
+                            type="text"
+                            value={row.faCode}
+                            onChange={(e) => updateDraft(row.draftId, { faCode: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm font-mono`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Sample Type
+                          </span>
+                          <input
+                            type="text"
+                            value={row.sampleType}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { sampleType: e.target.value })
+                            }
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Deadline
+                          </span>
+                          <input
+                            type="text"
+                            value={row.deadline}
+                            onChange={(e) => updateDraft(row.draftId, { deadline: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Size &amp; Gender
+                          </span>
+                          <input
+                            type="text"
+                            value={row.size}
+                            onChange={(e) => updateDraft(row.draftId, { size: e.target.value })}
+                            className={`${CELL_INPUT} py-2 text-sm font-mono`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Qty
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={row.qty}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { qty: parseQtyValue(e.target.value) })
+                            }
+                            className={`${CELL_INPUT} py-2 text-sm font-mono`}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block">
+                <table className="w-full min-w-[1480px] border-separate border-spacing-y-2 text-left">
               <thead>
                 <tr className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   <th className="px-2 py-1 min-w-[74px]">Use</th>
@@ -617,6 +822,8 @@ export function ImportReviewModal({
                 })}
               </tbody>
             </table>
+              </div>
+            </>
           )}
         </div>
 

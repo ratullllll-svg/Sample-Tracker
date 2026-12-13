@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
-  FileSpreadsheet,
   Plus,
   Search,
   Upload,
@@ -54,7 +53,9 @@ import {
 } from './utils/excelService';
 import { TopBar } from './components/TopBar';
 import { GllSummaryDashboard } from './components/GllSummaryDashboard';
+import { GeneralSamplingDashboard } from './components/GeneralSamplingDashboard';
 import { UploadRequisitionPanel } from './components/UploadRequisitionPanel';
+import { extractDhlAwbFromPdfFile } from './utils/dhlPdfReader';
 import { SampleCard } from './components/SampleCard';
 import { SampleGroupSection } from './components/SampleGroupSection';
 import { NameGateModal } from './components/NameGateModal';
@@ -63,6 +64,22 @@ import { ImportReviewModal } from './components/ImportReviewModal';
 import { SyncSettingsModal } from './components/SyncSettingsModal';
 import { BulkActionBar } from './components/BulkActionBar';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
+import { AlertsDrawerModal } from './components/AlertsDrawerModal';
+import {
+  computeAllSlaAlerts,
+  indexAlertsBySampleId,
+  type SlaAlert,
+} from './utils/slaAlerts';
+import {
+  dispatchSlaPushNotifications,
+  getNotificationPermission,
+  loadPushEnabledPreference,
+  registerNotificationServiceWorker,
+  requestPushNotificationPermission,
+  savePushEnabledPreference,
+  sendTestPushNotification,
+  type NotificationPermissionState,
+} from './utils/pushNotifications';
 
 const STORAGE_KEY = 'dekko_sampling_tracker_v2';
 const USER_KEY = 'dekko_sampling_user';
@@ -203,6 +220,14 @@ export default function App() {
     useState<ParsedWorkbookForReview | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SampleItem | null>(null);
+  const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermission(),
+  );
+  const [pushEnabled, setPushEnabled] = useState<boolean>(() =>
+    loadPushEnabledPreference(),
+  );
+  const [clockTick, setClockTick] = useState<number>(() => Date.now());
 
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -452,6 +477,160 @@ export default function App() {
   const allVisibleSelected =
     visibleItems.length > 0 && visibleSelectedCount === visibleItems.length;
 
+  const slaAlerts = useMemo(
+    () => computeAllSlaAlerts(items, clockTick),
+    [items, clockTick],
+  );
+
+  const alertsBySampleId = useMemo(
+    () => indexAlertsBySampleId(slaAlerts),
+    [slaAlerts],
+  );
+
+  const jumpToSampleById = useCallback((sampleId: string) => {
+    const target = itemsRef.current.find((i) => i.id === sampleId);
+    if (!target) return;
+    setActiveBrand(target.brand);
+    setActiveCategory(target.category);
+    setSearchQuery('');
+    setStatusFilter('all');
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      next.add(target.id);
+      return next;
+    });
+    setAlertsModalOpen(false);
+    window.setTimeout(() => {
+      const el = document.getElementById(`sample-card-${target.id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+  }, []);
+
+  const handleJumpToAlertSample = useCallback(
+    (alert: SlaAlert) => {
+      jumpToSampleById(alert.sampleId);
+    },
+    [jumpToSampleById],
+  );
+
+  useEffect(() => {
+    void registerNotificationServiceWorker();
+
+    const intervalId = window.setInterval(() => {
+      setClockTick(Date.now());
+    }, 5 * 60 * 1000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        setClockTick(Date.now());
+        setPushPermission(getNotificationPermission());
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'FOCUS_SLA_SAMPLE' && typeof event.data.sampleId === 'string') {
+        jumpToSampleById(event.data.sampleId);
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    let permStatus: PermissionStatus | null = null;
+    const handlePermChange = () => {
+      const updated = getNotificationPermission();
+      setPushPermission(updated);
+      if (updated === 'granted') {
+        setPushEnabled(true);
+        savePushEnabledPreference(true);
+      }
+    };
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      void navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((status) => {
+          permStatus = status;
+          status.addEventListener('change', handlePermChange);
+        })
+        .catch(() => {
+          // Ignore browsers that do not support notifications permission query
+        });
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+      if (permStatus) {
+        permStatus.removeEventListener('change', handlePermChange);
+      }
+    };
+  }, [jumpToSampleById]);
+
+  useEffect(() => {
+    if (pushPermission !== 'granted' || !pushEnabled || slaAlerts.length === 0) {
+      return;
+    }
+    void dispatchSlaPushNotifications(slaAlerts);
+  }, [slaAlerts, pushPermission, pushEnabled]);
+
+  const handleEnablePush = async () => {
+    const nextPermission = await requestPushNotificationPermission();
+    setPushPermission(nextPermission);
+    if (nextPermission === 'granted') {
+      setPushEnabled(true);
+      savePushEnabledPreference(true);
+      if (slaAlerts.length > 0) {
+        await dispatchSlaPushNotifications(slaAlerts, true);
+      } else {
+        await sendTestPushNotification(0);
+      }
+      showToast('Push notifications enabled for SLA alerts', 'success');
+    } else if (nextPermission === 'denied') {
+      showToast('Notifications blocked in browser settings', 'error');
+    } else if (nextPermission === 'unsupported') {
+      showToast('This browser does not support push notifications', 'info');
+    }
+  };
+
+  const handleRecheckPermission = () => {
+    const current = getNotificationPermission();
+    setPushPermission(current);
+    if (current === 'granted') {
+      setPushEnabled(true);
+      savePushEnabledPreference(true);
+      void registerNotificationServiceWorker();
+      showToast('Push notifications are now enabled', 'success');
+    } else if (current === 'default') {
+      void handleEnablePush();
+    } else if (current === 'denied') {
+      showToast('Still blocked — allow Notifications in Site Settings and tap Check Again', 'info');
+    }
+  };
+
+  const handleTogglePushEnabled = (enabled: boolean) => {
+    setPushEnabled(enabled);
+    savePushEnabledPreference(enabled);
+    showToast(
+      enabled ? 'Push notifications resumed' : 'Push notifications muted',
+      'info',
+    );
+  };
+
+  const handleSendTestPush = async () => {
+    const sent = await sendTestPushNotification(slaAlerts.length);
+    if (sent) {
+      showToast('Sent test push notification', 'success');
+    } else {
+      showToast('Enable notification permission to receive push alerts', 'info');
+    }
+  };
+
   const handleChangeOrganizeMode = (nextMode: OrganizeMode) => {
     setOrganizeMode(nextMode);
     setCollapsedGroups(new Set());
@@ -645,11 +824,80 @@ export default function App() {
     );
   };
 
+  const handleUploadDhlPdfForSample = async (itemId: string, file: File) => {
+    const target = itemsRef.current.find((i) => i.id === itemId);
+    if (!target) return;
+    try {
+      const extracted = await extractDhlAwbFromPdfFile(file);
+      const actor = currentUser || 'Team';
+      const timestamp = nowLocalInput();
+      const stageTimestamp = extracted.shipmentDate
+        ? `${extracted.shipmentDate}T12:00`
+        : timestamp;
+
+      const nextStages: SampleItem['stages'] = {
+        ...target.stages,
+        awb: {
+          checked: true,
+          date: target.stages.awb?.date || stageTimestamp,
+          updatedBy: actor,
+        },
+      };
+
+      if (
+        extracted.shipmentDate &&
+        nextStages.sending_date &&
+        !nextStages.sending_date.checked
+      ) {
+        nextStages.sending_date = {
+          checked: true,
+          date: stageTimestamp,
+          updatedBy: actor,
+        };
+      }
+
+      const updatedItem: SampleItem = {
+        ...target,
+        awbNumber: extracted.awbNumber,
+        lastUpdatedBy: actor,
+        lastUpdatedAt: timestamp,
+        stages: nextStages,
+      };
+
+      const { nextActivity } = commitState(
+        (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
+        `${actor} extracted DHL AWB ${extracted.awbNumber} from PDF for ${target.pc9}`,
+      );
+
+      runCloudWrite(async () => {
+        await updateSampleProgressInCloud(workspaceId, updatedItem);
+        if (nextActivity) {
+          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+      });
+
+      showToast(
+        `Extracted DHL AWB ${extracted.formattedAwb} on ${target.pc9}${
+          extracted.shipmentDate ? ` · Shipped ${extracted.shipmentDate}` : ''
+        }`,
+        'success',
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to extract DHL AWB from PDF.',
+        'error',
+      );
+    }
+  };
+
   const handleBulkApplyStage = (stageId: string) => {
     const idsToUpdate = visibleItems
       .filter((i) => selectedIds.has(i.id))
       .map((i) => i.id);
-    if (idsToUpdate.length === 0) return;
+    if (idsToUpdate.length === 0) {
+      showToast('Select at least one sample first to mark a stage done.', 'info');
+      return;
+    }
 
     const idSet = new Set(idsToUpdate);
     const stageLabel =
@@ -939,11 +1187,31 @@ export default function App() {
     showToast('Sample order updated', 'info');
   };
 
+  const handleJumpToDeadlineGroup = (groupKey: string) => {
+    if (organizeMode !== 'date') {
+      handleChangeOrganizeMode('date');
+    }
+    setSearchQuery('');
+    setStatusFilter('all');
+    setCollapsedGroups((prev) => {
+      if (!prev.has(groupKey)) return prev;
+      const next = new Set(prev);
+      next.delete(groupKey);
+      return next;
+    });
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-testid="sample-group-${groupKey}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 100);
+  };
+
   const showGllDashboard =
     activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms';
 
   return (
-    <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-50 pb-24 md:pb-16">
+    <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-50 pb-44 md:pb-24">
       <TopBar
         activeBrand={activeBrand}
         items={items}
@@ -951,35 +1219,27 @@ export default function App() {
         cloudConnected={cloudReady}
         uploadOpen={uploadOpen}
         theme={theme}
+        alertCount={slaAlerts.length}
         onToggleTheme={handleToggleTheme}
         onSelectBrand={handleSelectBrand}
+        onOpenAlerts={() => setAlertsModalOpen(true)}
         onOpenSync={() => setSyncModalOpen(true)}
         onOpenUserModal={() => setNameModalOpen(true)}
         onToggleUpload={() => setUploadOpen((prev) => !prev)}
       />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-900/8 dark:border-white/10 pb-4">
-          <div>
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>Daily Sampling Tracker</span>
-              <span aria-hidden="true">/</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200">{brandConfig.name}</span>
-              <span aria-hidden="true">/</span>
-              <span>{activeCategoryConfig.name}</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 mt-1">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3.5 border-b border-slate-900/8 dark:border-white/10 pb-3.5 sm:pb-4">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
               {brandConfig.name} — {activeCategoryConfig.name}
             </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              {activeCategoryConfig.desc} · {activeStages.length} tracking stages
-            </p>
           </div>
 
           <div
             role="tablist"
             aria-label={`${brandConfig.name} sampling categories`}
-            className="flex flex-wrap items-center gap-1.5"
+            className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0 pb-0.5 sm:pb-0"
           >
             {brandConfig.categories.map((cat) => {
               const isActive = activeCategoryConfig.id === cat.id;
@@ -993,7 +1253,7 @@ export default function App() {
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => handleSelectCategory(cat.id)}
-                  className={`liquid-btn px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
+                  className={`liquid-btn min-h-[40px] sm:min-h-0 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer ${
                     isActive
                       ? 'bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 shadow-sm'
                       : 'liquid-tile text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-white/15'
@@ -1022,18 +1282,29 @@ export default function App() {
           onDownloadTemplate={handleDownloadTemplate}
         />
 
-        {showGllDashboard && <GllSummaryDashboard items={items} />}
+        {showGllDashboard ? (
+          <GllSummaryDashboard items={items} />
+        ) : (
+          <GeneralSamplingDashboard
+            items={items}
+            brand={activeBrand}
+            category={activeCategoryConfig.id}
+            categoryName={activeCategoryConfig.name}
+            nowMs={clockTick}
+            onJumpToDeadlineGroup={handleJumpToDeadlineGroup}
+          />
+        )}
 
         {recentActivity && (
           <div
             data-testid="recent-activity-banner"
-            className="liquid-surface rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
+            className="liquid-surface rounded-2xl px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
           >
-            <span>
+            <span className="min-w-0 break-words">
               <strong className="font-semibold text-slate-900 dark:text-slate-50">Recent update:</strong>{' '}
               {recentActivity.text}
             </span>
-            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
               {formatShortDate(recentActivity.time)}
             </span>
           </div>
@@ -1041,10 +1312,10 @@ export default function App() {
 
         <section
           aria-label="Filter and sample actions"
-          className="liquid-surface rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+          className="liquid-surface rounded-2xl p-3 sm:p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
-            <div className="relative flex-1 max-w-md">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
+            <div className="relative flex-1 sm:max-w-md">
               <Search
                 className="w-4 h-4 text-slate-400 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 aria-hidden="true"
@@ -1055,11 +1326,11 @@ export default function App() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search PC9, PC5, color, FA code, AWB..."
                 aria-label="Search samples"
-                className="w-full rounded-full border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-slate-900/55 pl-9 pr-3.5 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
+                className="w-full rounded-full border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-slate-900/55 pl-9 pr-3.5 py-2.5 sm:py-2 text-sm sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-[1fr_1fr_auto] sm:flex sm:flex-wrap items-center gap-2">
               <label htmlFor="organize-mode" className="sr-only">
                 Organize samples by
               </label>
@@ -1067,7 +1338,7 @@ export default function App() {
                 id="organize-mode"
                 value={organizeMode}
                 onChange={(e) => handleChangeOrganizeMode(e.target.value as OrganizeMode)}
-                className="rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <option value="date">Date-Wise (Deadline)</option>
                 <option value="pc5">Group by PC5</option>
@@ -1083,7 +1354,7 @@ export default function App() {
                 id="status-filter"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-                className="rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <option value="all">All Statuses</option>
                 <option value="in_progress">In Progress</option>
@@ -1091,44 +1362,35 @@ export default function App() {
                 <option value="completed">Completed</option>
               </select>
 
-              <label className="liquid-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap select-none">
+              <label className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap select-none">
                 <input
                   type="checkbox"
                   checked={allVisibleSelected}
                   onChange={handleToggleSelectAll}
                   aria-label="Select all visible samples"
-                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-slate-900 dark:accent-white cursor-pointer"
+                  className="w-4 h-4 sm:w-3.5 sm:h-3.5 rounded border-slate-300 dark:border-slate-600 accent-slate-900 dark:accent-white cursor-pointer"
                 />
                 <span>All</span>
               </label>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleDownloadTemplate}
-              className="liquid-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" aria-hidden="true" />
-              <span>Template</span>
-            </button>
-
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleExportView}
-              className="liquid-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap cursor-pointer"
+              className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" aria-hidden="true" />
+              <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
               <span>Export</span>
             </button>
 
             <button
               type="button"
               onClick={() => setAddModalOpen(true)}
-              className="liquid-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm whitespace-nowrap cursor-pointer"
+              className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Add Sample</span>
             </button>
           </div>
@@ -1184,6 +1446,7 @@ export default function App() {
               <SampleCard
                 key={item.id}
                 item={item}
+                alerts={alertsBySampleId.get(item.id) || []}
                 isSelected={selectedIds.has(item.id)}
                 isExpanded={expandedIds.has(item.id)}
                 isDragTarget={dragOverId === item.id && draggedId !== item.id}
@@ -1192,6 +1455,7 @@ export default function App() {
                 onToggleStage={handleToggleStage}
                 onUpdateStageDate={handleUpdateStageDate}
                 onSaveAwb={handleSaveAwb}
+                onUploadDhlPdf={handleUploadDhlPdfForSample}
                 onEditItem={(target) => setEditingItem(target)}
                 onDeleteItem={(id) => {
                   const found = items.find((i) => i.id === id) || null;
@@ -1229,6 +1493,7 @@ export default function App() {
                       <SampleCard
                         key={item.id}
                         item={item}
+                        alerts={alertsBySampleId.get(item.id) || []}
                         isSelected={selectedIds.has(item.id)}
                         isExpanded={expandedIds.has(item.id)}
                         isDragTarget={dragOverId === item.id && draggedId !== item.id}
@@ -1237,6 +1502,7 @@ export default function App() {
                         onToggleStage={handleToggleStage}
                         onUpdateStageDate={handleUpdateStageDate}
                         onSaveAwb={handleSaveAwb}
+                        onUploadDhlPdf={handleUploadDhlPdfForSample}
                         onEditItem={(target) => setEditingItem(target)}
                         onDeleteItem={(id) => {
                           const found = items.find((i) => i.id === id) || null;
@@ -1311,6 +1577,19 @@ export default function App() {
         item={deleteTarget}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
+      />
+
+      <AlertsDrawerModal
+        isOpen={alertsModalOpen}
+        alerts={slaAlerts}
+        pushPermission={pushPermission}
+        pushEnabled={pushEnabled}
+        onClose={() => setAlertsModalOpen(false)}
+        onEnablePush={handleEnablePush}
+        onRecheckPermission={handleRecheckPermission}
+        onTogglePushEnabled={handleTogglePushEnabled}
+        onSendTestPush={handleSendTestPush}
+        onJumpToSample={handleJumpToAlertSample}
       />
 
       <div

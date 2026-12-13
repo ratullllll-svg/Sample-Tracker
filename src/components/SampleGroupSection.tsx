@@ -47,7 +47,7 @@ export function SampleGroupSection({
   return (
     <div
       data-testid={`sample-group-${group.key}`}
-      className="space-y-2.5"
+      className="space-y-2.5 scroll-mt-24"
     >
       <div className="liquid-tile rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { FileUp, Loader2, X } from 'lucide-react';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import { BRANDS, BRAND_ORDER, extractFaCode } from '../utils/samplingDomain';
+import { extractDhlAwbFromPdfFile } from '../utils/dhlPdfReader';
 
 export interface NewSamplePayload {
   brand: BrandId;
@@ -31,7 +32,7 @@ interface AddSampleModalProps {
 }
 
 const INPUT_CLS =
-  'w-full rounded-xl border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900';
+  'w-full rounded-xl border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900';
 
 export function AddSampleModal({
   isOpen,
@@ -56,7 +57,10 @@ export function AddSampleModal({
   const [deadline, setDeadline] = useState('');
   const [merchandiser, setMerchandiser] = useState(defaultMerchandiser);
   const [awbNumber, setAwbNumber] = useState('');
+  const [pdfExtracting, setPdfExtracting] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [error, setError] = useState('');
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,6 +79,7 @@ export function AddSampleModal({
       setDeadline(editingItem.deadline || '');
       setMerchandiser(editingItem.merchandiser || defaultMerchandiser);
       setAwbNumber(editingItem.awbNumber || '');
+      setPdfNotice(null);
       setError('');
     } else {
       setBrand(defaultBrand);
@@ -91,9 +96,33 @@ export function AddSampleModal({
       setDeadline('');
       setMerchandiser(defaultMerchandiser);
       setAwbNumber('');
+      setPdfNotice(null);
       setError('');
     }
   }, [isOpen, editingItem, defaultBrand, defaultCategory, defaultMerchandiser]);
+
+  const handleModalDhlPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPdfExtracting(true);
+    setPdfNotice(null);
+    try {
+      const extracted = await extractDhlAwbFromPdfFile(file);
+      setAwbNumber(extracted.awbNumber);
+      setPdfNotice({
+        type: 'success',
+        text: `Extracted DHL AWB ${extracted.formattedAwb}${extracted.shipmentDate ? ` · Shipped ${extracted.shipmentDate}` : ''}`,
+      });
+    } catch (err) {
+      setPdfNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to extract AWB from PDF.',
+      });
+    } finally {
+      setPdfExtracting(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -150,9 +179,9 @@ export function AddSampleModal({
       aria-modal="true"
       aria-labelledby="add-sample-title"
       data-testid={isEditing ? 'edit-sample-modal' : 'add-sample-modal'}
-      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="liquid-modal rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6">
+      <div className="liquid-modal rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[92vh] sm:max-h-[90vh] overflow-y-auto p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-900/8 dark:border-white/10">
           <div>
             <h2 id="add-sample-title" className="text-base font-bold text-slate-900 dark:text-slate-50">
@@ -307,17 +336,54 @@ export function AddSampleModal({
             </div>
 
             <div>
-              <label htmlFor="add-awb" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                AWB Number (Optional)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor="add-awb" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  AWB Number (Optional)
+                </label>
+                <button
+                  type="button"
+                  disabled={pdfExtracting}
+                  onClick={() => pdfInputRef.current?.click()}
+                  data-testid="modal-upload-dhl-pdf-btn"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {pdfExtracting ? (
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileUp className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  <span>{pdfExtracting ? 'Reading PDF...' : 'Upload DHL PDF'}</span>
+                </button>
+                <input
+                  ref={pdfInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={handleModalDhlPdf}
+                  data-testid="modal-dhl-pdf-input"
+                  aria-label="Upload DHL AWB PDF"
+                  className="hidden"
+                />
+              </div>
               <input
                 id="add-awb"
                 type="text"
                 value={awbNumber}
                 onChange={(e) => setAwbNumber(e.target.value)}
-                placeholder="e.g. DHL-88492011"
+                placeholder="e.g. 6099403181 or upload DHL PDF"
                 className={`${INPUT_CLS} font-mono`}
               />
+              {pdfNotice && (
+                <p
+                  data-testid="modal-dhl-pdf-notice"
+                  className={`mt-1 text-[11px] font-medium ${
+                    pdfNotice.type === 'success'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-rose-700 dark:text-rose-400'
+                  }`}
+                >
+                  {pdfNotice.text}
+                </p>
+              )}
             </div>
           </div>
 

@@ -114,63 +114,63 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
       </div>
 
       <div className="xl:col-span-7 flex flex-col gap-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
           <div
             data-testid="gll-kpi-total"
-            className="rounded-2xl p-4 backdrop-blur-xl bg-white/75 dark:bg-white/[0.07] border border-slate-900/10 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_6px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-white/75 dark:bg-white/[0.07] border border-slate-900/10 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_6px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.35)]"
           >
             <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Total PC9
             </div>
-            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-2 leading-none">
+            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1.5 sm:mt-2 leading-none">
               {totalPc9}
             </div>
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-2">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1.5 sm:mt-2">
               {fabricInhouse} fabric in-house
             </div>
           </div>
 
           <div
             data-testid="gll-kpi-cutting-pending"
-            className="rounded-2xl p-4 backdrop-blur-xl bg-amber-50/85 dark:bg-amber-500/12 border border-amber-300/65 dark:border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(180,83,9,0.06)] dark:shadow-[inset_0_1px_0_rgba(251,191,36,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-amber-50/85 dark:bg-amber-500/12 border border-amber-300/65 dark:border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(180,83,9,0.06)] dark:shadow-[inset_0_1px_0_rgba(251,191,36,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
           >
             <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
               Cutting Pending
             </div>
-            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-amber-950 dark:text-amber-100 mt-2 leading-none">
+            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-amber-950 dark:text-amber-100 mt-1.5 sm:mt-2 leading-none">
               {cuttingPending}
             </div>
-            <div className="text-[11px] font-medium text-amber-800 dark:text-amber-300 mt-2">
+            <div className="text-[11px] font-medium text-amber-800 dark:text-amber-300 mt-1.5 sm:mt-2">
               Awaiting cutting
             </div>
           </div>
 
           <div
             data-testid="gll-kpi-sewing-pending"
-            className="rounded-2xl p-4 backdrop-blur-xl bg-sky-50/85 dark:bg-sky-500/12 border border-sky-300/65 dark:border-sky-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(2,132,199,0.07)] dark:shadow-[inset_0_1px_0_rgba(56,189,248,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-sky-50/85 dark:bg-sky-500/12 border border-sky-300/65 dark:border-sky-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(2,132,199,0.07)] dark:shadow-[inset_0_1px_0_rgba(56,189,248,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
           >
             <div className="text-xs font-semibold text-sky-900 dark:text-sky-200">
               Sewing Pending
             </div>
-            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-sky-950 dark:text-sky-100 mt-2 leading-none">
+            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-sky-950 dark:text-sky-100 mt-1.5 sm:mt-2 leading-none">
               {sewingPending}
             </div>
-            <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300 mt-2">
+            <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300 mt-1.5 sm:mt-2">
               Cut, awaiting sewing
             </div>
           </div>
 
           <div
             data-testid="gll-kpi-ready-to-sent"
-            className="rounded-2xl p-4 backdrop-blur-xl bg-emerald-50/85 dark:bg-emerald-500/12 border border-emerald-300/65 dark:border-emerald-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(5,150,105,0.07)] dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-emerald-50/85 dark:bg-emerald-500/12 border border-emerald-300/65 dark:border-emerald-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(5,150,105,0.07)] dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
           >
             <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
               Ready to Sent
             </div>
-            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-emerald-950 dark:text-emerald-100 mt-2 leading-none">
+            <div className="text-2xl sm:text-[28px] font-bold font-mono tabular-nums text-emerald-950 dark:text-emerald-100 mt-1.5 sm:mt-2 leading-none">
               {readyToSend}
             </div>
-            <div className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 mt-2">
+            <div className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 mt-1.5 sm:mt-2">
               {readyPct}% complete
             </div>
           </div>
@@ -178,13 +178,13 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
 
         <div
           data-testid="gll-stage-breakdown-chart"
-          className="liquid-surface rounded-3xl p-5 flex-1 flex flex-col"
+          className="liquid-surface rounded-3xl p-4 sm:p-5 flex-1 flex flex-col"
         >
-          <div className="flex items-center justify-between gap-2 pb-4">
+          <div className="flex items-center justify-between gap-2 pb-3 sm:pb-4">
             <h3 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Production Stage Breakdown
             </h3>
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <span className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
               Live PC9 Progress
             </span>
           </div>
@@ -198,13 +198,13 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
                 return (
                   <div
                     key={metric.id}
-                    className="flex items-center gap-3 min-h-[20px]"
+                    className="flex items-center gap-2 sm:gap-3 min-h-[20px]"
                   >
-                    <span className="w-32 sm:w-40 text-right text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 shrink-0 truncate">
+                    <span className="w-28 sm:w-40 text-right text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 shrink-0 truncate">
                       {metric.label}
                     </span>
 
-                    <div className="flex-1 relative h-4 flex items-center border-l border-slate-900/15 dark:border-white/15 pr-7">
+                    <div className="flex-1 relative h-4 flex items-center border-l border-slate-900/15 dark:border-white/15 pr-6 sm:pr-7">
                       <div className="relative w-full h-3.5 flex items-center">
                         {metric.val > 0 ? (
                           <>
@@ -214,7 +214,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
                               className={`h-3.5 rounded-r-full transition-all duration-300 ease-out shadow-xs shrink-0 ${getBarColorClass(metric)}`}
                               style={{ width: `${widthPct}%` }}
                             />
-                            <span className="ml-2 font-mono tabular-nums text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                            <span className="ml-1.5 sm:ml-2 font-mono tabular-nums text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0">
                               {metric.val}
                             </span>
                           </>
@@ -231,9 +231,9 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
               })}
             </div>
 
-            <div className="flex items-center gap-3 pt-2 mt-1">
-              <div className="w-32 sm:w-40 shrink-0" aria-hidden="true" />
-              <div className="flex-1 pr-7">
+            <div className="flex items-center gap-2 sm:gap-3 pt-2 mt-1">
+              <div className="w-28 sm:w-40 shrink-0" aria-hidden="true" />
+              <div className="flex-1 pr-6 sm:pr-7">
                 <div className="border-t border-slate-900/12 dark:border-white/15 pt-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                   {axisTicks.map((tick) => (
                     <span key={tick}>{tick}</span>
