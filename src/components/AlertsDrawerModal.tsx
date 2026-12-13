@@ -118,8 +118,8 @@ export function AlertsDrawerModal({
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 {alerts.length > 0
-                  ? `${alerts.length} active alert${alerts.length === 1 ? '' : 's'} across all buyers`
-                  : 'All samples are within SLA timelines'}
+                  ? `${alerts.length} active alert${alerts.length === 1 ? '' : 's'} · General Sampling (all 5 rules) & Proto / GLL, LF & MS (Wash >2d only)`
+                  : 'All monitored samples are within SLA timelines'}
               </p>
             </div>
           </div>
@@ -318,17 +318,23 @@ export function AlertsDrawerModal({
                     : `No ${SLA_RULE_META[ruleFilter].shortLabel} Alerts`}
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-md mx-auto">
-                  All active samples are currently meeting your 5 SLA timelines.
+                  General Sampling (Levi’s, Orbico, Liverpool) monitors all 5 rules; Proto &amp;
+                  GLL, LF &amp; MS monitor Wash Received (&gt;2d) only.
                 </p>
               </div>
-              <div className="text-left max-w-md mx-auto liquid-tile rounded-2xl p-3.5 space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="text-left max-w-md mx-auto liquid-tile rounded-2xl p-3.5 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
                 <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
                   Monitored Automatic Alert Rules:
                 </div>
                 {RULE_ORDER.map((ruleId) => (
                   <div key={ruleId} className="flex items-start gap-2">
                     <Clock className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>{SLA_RULE_META[ruleId].description}</span>
+                    <div className="min-w-0">
+                      <div>{SLA_RULE_META[ruleId].description}</div>
+                      <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        Scope: {SLA_RULE_META[ruleId].scopeLabel}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>

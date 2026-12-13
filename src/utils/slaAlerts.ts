@@ -32,34 +32,67 @@ const DAY_MS = 24 * HOUR_MS;
 
 export const SLA_RULE_META: Record<
   SlaAlertRuleId,
-  { shortLabel: string; description: string; thresholdDays: number }
+  { shortLabel: string; description: string; scopeLabel: string; thresholdDays: number }
 > = {
   due_date_over: {
     shortLabel: 'Due Over',
     description: 'Sample due date has passed before completion',
+    scopeLabel: 'General Sampling (Levi’s, Orbico, Liverpool)',
     thresholdDays: 0,
   },
   shrinkage_overdue: {
     shortLabel: 'Shrinkage >2d',
     description: 'Fabric In-House done, Shrinkage not completed within 2 days',
+    scopeLabel: 'General Sampling (Levi’s, Orbico, Liverpool)',
     thresholdDays: 2,
   },
   cutting_overdue: {
     shortLabel: 'Cutting >2d',
     description: 'Shrinkage done, Cutting not completed within 2 days',
+    scopeLabel: 'General Sampling (Levi’s, Orbico, Liverpool)',
     thresholdDays: 2,
   },
   sewing_input_overdue: {
     shortLabel: 'Sewing >1d',
     description: 'Cutting done, Sewing Input not completed within 1 day',
+    scopeLabel: 'General Sampling (Levi’s, Orbico, Liverpool)',
     thresholdDays: 1,
   },
   wash_receive_overdue: {
     shortLabel: 'Wash >2d',
     description: 'Wash Sent done, Wash Received not completed within 2 days',
+    scopeLabel: 'General Sampling + Proto & GLL, LF & MS',
     thresholdDays: 2,
   },
 };
+
+const ALL_SLA_RULES: readonly SlaAlertRuleId[] = [
+  'due_date_over',
+  'shrinkage_overdue',
+  'cutting_overdue',
+  'sewing_input_overdue',
+  'wash_receive_overdue',
+];
+
+const GENERAL_ALERT_BRANDS = new Set<BrandId>(['levis', 'orbico', 'liverpool']);
+
+/**
+ * Notification scope:
+ * - Levi's, Orbico & Liverpool General Sampling (`category === 'general'`): all 5 SLA rules.
+ * - Proto (`category === 'proto'`) & GLL, LF & MS (`category === 'gll_lf_ms'`): Wash Received >2d only.
+ * - All other categories (e.g. `cs_sms`): no SLA notifications.
+ */
+export function getAllowedSlaRulesForSample(
+  item: Pick<SampleItem, 'brand' | 'category'>,
+): SlaAlertRuleId[] {
+  if (item.category === 'general' && GENERAL_ALERT_BRANDS.has(item.brand)) {
+    return [...ALL_SLA_RULES];
+  }
+  if (item.category === 'proto' || item.category === 'gll_lf_ms') {
+    return ['wash_receive_overdue'];
+  }
+  return [];
+}
 
 export function parseStageTimestamp(raw?: string): number | null {
   if (!raw) return null;
@@ -124,6 +157,11 @@ export function computeSlaAlertsForSample(
   item: SampleItem,
   nowMs = Date.now(),
 ): SlaAlert[] {
+  const allowedRules = new Set<SlaAlertRuleId>(getAllowedSlaRulesForSample(item));
+  if (allowedRules.size === 0) {
+    return [];
+  }
+
   const alerts: SlaAlert[] = [];
   const { done, total } = getItemProgress(item);
   const isCompleted = total > 0 && done === total;
@@ -157,13 +195,13 @@ export function computeSlaAlertsForSample(
     });
   };
 
-  // 1. Due date over (only if sample is not fully completed and not already sent)
+  // 1. Due date over (General Sampling only; only if sample is not fully completed and not already sent)
   const isSentOrDone =
     isCompleted ||
     Boolean(item.stages?.sending_date?.checked) ||
     Boolean(item.stages?.awb?.checked);
 
-  if (!isSentOrDone && item.deadline) {
+  if (allowedRules.has('due_date_over') && !isSentOrDone && item.deadline) {
     const deadlineEnd = getLocalDeadlineEndMs(item.deadline);
     if (deadlineEnd !== null && nowMs > deadlineEnd) {
       const overdueMs = nowMs - deadlineEnd;
@@ -184,8 +222,12 @@ export function computeSlaAlertsForSample(
     return parseStageTimestamp(raw);
   };
 
-  // 2. After Fabric In-House, within 2 days Shrinkage not completed
-  if (stageChecked('fabric_inhouse') && !stageChecked('shrinkage_done')) {
+  // 2. After Fabric In-House, within 2 days Shrinkage not completed (General Sampling only)
+  if (
+    allowedRules.has('shrinkage_overdue') &&
+    stageChecked('fabric_inhouse') &&
+    !stageChecked('shrinkage_done')
+  ) {
     const startMs = stageTime('fabric_inhouse');
     if (startMs !== null && nowMs - startMs >= 2 * DAY_MS) {
       const elapsedMs = nowMs - startMs;
@@ -199,8 +241,12 @@ export function computeSlaAlertsForSample(
     }
   }
 
-  // 3. After Shrinkage completed, within 2 days Cutting not completed
-  if (stageChecked('shrinkage_done') && !stageChecked('cutting_status')) {
+  // 3. After Shrinkage completed, within 2 days Cutting not completed (General Sampling only)
+  if (
+    allowedRules.has('cutting_overdue') &&
+    stageChecked('shrinkage_done') &&
+    !stageChecked('cutting_status')
+  ) {
     const startMs = stageTime('shrinkage_done');
     if (startMs !== null && nowMs - startMs >= 2 * DAY_MS) {
       const elapsedMs = nowMs - startMs;
@@ -214,8 +260,12 @@ export function computeSlaAlertsForSample(
     }
   }
 
-  // 4. After Cutting completed, within 1 day Sewing Input not completed
-  if (stageChecked('cutting_status') && !stageChecked('sewing_input')) {
+  // 4. After Cutting completed, within 1 day Sewing Input not completed (General Sampling only)
+  if (
+    allowedRules.has('sewing_input_overdue') &&
+    stageChecked('cutting_status') &&
+    !stageChecked('sewing_input')
+  ) {
     const startMs = stageTime('cutting_status');
     if (startMs !== null && nowMs - startMs >= 1 * DAY_MS) {
       const elapsedMs = nowMs - startMs;
@@ -229,8 +279,12 @@ export function computeSlaAlertsForSample(
     }
   }
 
-  // 5. After Wash Sent, within 2 days Wash Received not completed
-  if (stageChecked('wash_sent') && !stageChecked('wash_received')) {
+  // 5. After Wash Sent, within 2 days Wash Received not completed (General Sampling, Proto, GLL/LF/MS)
+  if (
+    allowedRules.has('wash_receive_overdue') &&
+    stageChecked('wash_sent') &&
+    !stageChecked('wash_received')
+  ) {
     const startMs = stageTime('wash_sent');
     if (startMs !== null && nowMs - startMs >= 2 * DAY_MS) {
       const elapsedMs = nowMs - startMs;

@@ -194,7 +194,7 @@ export async function sendTestPushNotification(activeAlertCount: number): Promis
   const body =
     activeAlertCount > 0
       ? `Push alerts are active. You currently have ${activeAlertCount} overdue SLA alert${activeAlertCount === 1 ? '' : 's'} to review.`
-      : 'Push alerts are active. You will be notified for overdue due dates, shrinkage (>2d), cutting (>2d), sewing input (>1d), and wash receive (>2d).';
+      : 'Push alerts are active. Full SLA rules monitor General Sampling (Levi’s, Orbico, Liverpool), and Wash Receive (>2d) also monitors Proto & GLL, LF & MS.';
 
   return showSystemNotification(
     'Dekko Isho Sampling Alerts Active',
