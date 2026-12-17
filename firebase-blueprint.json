@@ -178,6 +178,77 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable chronological workspace audit entry capturing sample, stage, AWB, and Excel actions.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^dekko_[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "time": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "stage_done",
+            "stage_undo",
+            "stage_date",
+            "awb",
+            "dhl_pdf",
+            "bulk_stage",
+            "sample_add",
+            "sample_edit",
+            "sample_delete",
+            "excel_import",
+            "other"
+          ]
+        },
+        "brand": {
+          "type": "string",
+          "enum": ["levis", "orbico", "liverpool", ""]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "proto", "gll_lf_ms", "cs_sms", ""]
+        },
+        "pc9": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "text",
+        "user",
+        "time",
+        "actionType",
+        "brand",
+        "category",
+        "pc9",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -188,6 +259,10 @@
     "/workspaces/{workspaceId}/samples/{sampleId}": {
       "schema": { "$ref": "#/entities/SampleRecord" },
       "description": "Individual garment sample tracking records synced in real time across the team."
+    },
+    "/workspaces/{workspaceId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only chronological audit history of workspace activity from start to current day."
     }
   }
 }

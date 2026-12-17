@@ -75,6 +75,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidActivity(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'text', 'user', 'time', 'actionType',
+          'brand', 'category', 'pc9', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId', 'text', 'user', 'time', 'actionType',
+          'brand', 'category', 'pc9', 'createdAt'
+        ])
+        && isValidWorkspaceId(data.workspaceId) && data.workspaceId == workspaceId
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.user is string && data.user.size() >= 1 && data.user.size() <= 80
+        && data.time is string && data.time.size() >= 1 && data.time.size() <= 64
+        && data.actionType is string && data.actionType in [
+          'stage_done', 'stage_undo', 'stage_date', 'awb', 'dhl_pdf',
+          'bulk_stage', 'sample_add', 'sample_edit', 'sample_delete',
+          'excel_import', 'other'
+        ]
+        && data.brand is string && data.brand in ['levis', 'orbico', 'liverpool', '']
+        && data.category is string && data.category in ['general', 'proto', 'gll_lf_ms', 'cs_sms', '']
+        && data.pc9 is string && data.pc9.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
     match /workspaces/{workspaceId} {
       allow get: if isValidWorkspaceId(workspaceId);
       allow list: if false;
@@ -127,6 +151,23 @@ service cloud.firestore {
         allow delete: if isValidWorkspaceId(workspaceId)
           && isValidId(sampleId)
           && workspaceExists(workspaceId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isValidWorkspaceId(workspaceId)
+          && isValidId(activityId)
+          && workspaceExists(workspaceId);
+
+        allow list: if isValidWorkspaceId(workspaceId)
+          && workspaceExists(workspaceId);
+
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(activityId)
+          && isValidActivity(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && workspaceExists(workspaceId);
+
+        allow update, delete: if false;
       }
     }
   }

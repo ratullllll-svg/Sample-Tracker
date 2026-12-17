@@ -437,9 +437,54 @@ export interface SampleGroup {
   sortValue: number;
 }
 
+function parseLocalActivityTimestamp(raw?: string): number | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+
+  const localIso = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
+  if (localIso) {
+    const dt = new Date(
+      Number(localIso[1]),
+      Number(localIso[2]) - 1,
+      Number(localIso[3]),
+      Number(localIso[4]),
+      Number(localIso[5]),
+      Number(localIso[6] || 0),
+    );
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.getTime();
+    }
+  }
+
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    return parsed;
+  }
+
+  return parseFlexibleDateTimestamp(trimmed);
+}
+
+function getLocalTodayBounds(nowMs: number): { startMs: number; endMs: number } {
+  const dt = new Date(nowMs);
+  const startMs = new Date(
+    dt.getFullYear(),
+    dt.getMonth(),
+    dt.getDate(),
+    0,
+    0,
+    0,
+    0,
+  ).getTime();
+  return { startMs, endMs: startMs + 24 * 60 * 60 * 1000 };
+}
+
 export function groupAndOrganizeSamples(
   items: SampleItem[],
   mode: OrganizeMode,
+  nowMs = Date.now(),
 ): SampleGroup[] {
   if (items.length === 0) return [];
 
@@ -461,6 +506,8 @@ export function groupAndOrganizeSamples(
     ];
   }
 
+  const todayBounds = mode === 'today_activity' ? getLocalTodayBounds(nowMs) : null;
+  const itemActivityTs = new Map<string, number>();
   const buckets = new Map<string, { label: string; sortValue: number; items: SampleItem[] }>();
 
   for (const item of items) {
@@ -473,6 +520,51 @@ export function groupAndOrganizeSamples(
       label = formatCanonicalDateLabel(item.deadline);
       key = ts !== null ? `date_${ts}` : `date_raw_${label.toLowerCase()}`;
       sortValue = ts !== null ? ts : label === 'No Deadline / TBD' ? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER - 1;
+    } else if (mode === 'today_activity' && todayBounds) {
+      const stages = getStagesFor(item.brand, item.category);
+      let latestStageIdx = -1;
+      let latestStageTs = -1;
+      let latestStageId = '';
+      let latestStageLabel = '';
+
+      for (let idx = 0; idx < stages.length; idx++) {
+        const stage = stages[idx];
+        const entry = item.stages?.[stage.id];
+        if (!entry?.checked) continue;
+        const ts = parseLocalActivityTimestamp(entry.date);
+        if (ts !== null && ts >= todayBounds.startMs && ts < todayBounds.endMs) {
+          if (ts > latestStageTs || (ts === latestStageTs && idx > latestStageIdx)) {
+            latestStageTs = ts;
+            latestStageIdx = idx;
+            latestStageId = stage.id;
+            latestStageLabel = stage.label;
+          }
+        }
+      }
+
+      if (latestStageId) {
+        key = `today_stage_${latestStageId}`;
+        label = `Today: ${latestStageLabel}`;
+        // Most advanced stages first or workflow stage order; put furthest completed stages near the top
+        sortValue = 100 - latestStageIdx;
+        itemActivityTs.set(item.id, latestStageTs);
+      } else {
+        const updatedTs = parseLocalActivityTimestamp(item.lastUpdatedAt);
+        if (
+          updatedTs !== null &&
+          updatedTs >= todayBounds.startMs &&
+          updatedTs < todayBounds.endMs
+        ) {
+          key = 'today_updated_details';
+          label = 'Today: Updated Details';
+          sortValue = 200;
+          itemActivityTs.set(item.id, updatedTs);
+        } else {
+          key = 'today_none';
+          label = 'No Activity Today';
+          sortValue = Number.MAX_SAFE_INTEGER;
+        }
+      }
     } else if (mode === 'pc5') {
       label = item.pc5.trim() || 'Unassigned PC5';
       key = `pc5_${label.toLowerCase()}`;
@@ -499,6 +591,11 @@ export function groupAndOrganizeSamples(
         if (pc5Cmp !== 0) return pc5Cmp;
         return a.pc9.localeCompare(b.pc9, undefined, { numeric: true, sensitivity: 'base' });
       }
+      if (mode === 'today_activity' && key !== 'today_none') {
+        const ta = itemActivityTs.get(a.id) ?? 0;
+        const tb = itemActivityTs.get(b.id) ?? 0;
+        if (tb !== ta) return tb - ta;
+      }
       return compareByDeadlineThenCode(a, b);
     });
 
@@ -518,7 +615,7 @@ export function groupAndOrganizeSamples(
     };
   });
 
-  if (mode === 'date') {
+  if (mode === 'date' || mode === 'today_activity') {
     groups.sort((a, b) => {
       if (a.sortValue !== b.sortValue) return a.sortValue - b.sortValue;
       return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' });

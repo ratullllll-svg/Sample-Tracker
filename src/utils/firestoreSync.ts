@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -16,11 +17,13 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  ActivityActionType,
   BrandId,
   CategoryId,
   RecentActivity,
   SampleItem,
   StageProgressEntry,
+  StoredActivityLog,
 } from '../types/sampling';
 import { buildEmptyStages, extractFaCode, nowLocalInput } from './samplingDomain';
 
@@ -454,5 +457,102 @@ export async function updateWorkspaceActivityInCloud(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+const ALLOWED_ACTION_TYPES = new Set<ActivityActionType>([
+  'stage_done',
+  'stage_undo',
+  'stage_date',
+  'awb',
+  'dhl_pdf',
+  'bulk_stage',
+  'sample_add',
+  'sample_edit',
+  'sample_delete',
+  'excel_import',
+  'other',
+]);
+
+export async function recordActivityLogInCloud(
+  workspaceId: string,
+  log: StoredActivityLog,
+): Promise<void> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const safeId = sanitizeFirestoreId(log.id, 'act');
+  const path = `workspaces/${safeWs}/activities/${safeId}`;
+  const actionType: ActivityActionType = ALLOWED_ACTION_TYPES.has(log.actionType)
+    ? log.actionType
+    : 'other';
+  const brand: BrandId | '' =
+    log.brand === 'levis' || log.brand === 'orbico' || log.brand === 'liverpool'
+      ? log.brand
+      : '';
+  const category: CategoryId | '' =
+    log.category === 'general' ||
+    log.category === 'proto' ||
+    log.category === 'gll_lf_ms' ||
+    log.category === 'cs_sms'
+      ? log.category
+      : '';
+
+  try {
+    await setDoc(doc(db, 'workspaces', safeWs, 'activities', safeId), {
+      workspaceId: safeWs,
+      text: truncateStr(log.text, 240, 'Updated workspace'),
+      user: truncateStr(log.user, 80, 'Team'),
+      time: truncateStr(log.time || nowLocalInput(), 64, nowLocalInput()),
+      actionType,
+      brand,
+      category,
+      pc9: truncateStr(log.pc9 ?? '', 60, ''),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchWorkspaceActivityLogs(
+  workspaceId: string,
+  maxCount = 500,
+): Promise<StoredActivityLog[]> {
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const colPath = `workspaces/${safeWs}/activities`;
+  const boundedLimit = Math.max(1, Math.min(1000, Math.floor(maxCount)));
+  try {
+    const q = query(
+      collection(db, 'workspaces', safeWs, 'activities'),
+      orderBy('createdAt', 'desc'),
+      limit(boundedLimit),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const rawAction = String(data.actionType ?? 'other') as ActivityActionType;
+      const rawBrand = String(data.brand ?? '');
+      const rawCategory = String(data.category ?? '');
+      return {
+        id: d.id,
+        text: String(data.text ?? ''),
+        user: String(data.user ?? 'Team'),
+        time: String(data.time ?? ''),
+        actionType: ALLOWED_ACTION_TYPES.has(rawAction) ? rawAction : 'other',
+        brand:
+          rawBrand === 'levis' || rawBrand === 'orbico' || rawBrand === 'liverpool'
+            ? rawBrand
+            : '',
+        category:
+          rawCategory === 'general' ||
+          rawCategory === 'proto' ||
+          rawCategory === 'gll_lf_ms' ||
+          rawCategory === 'cs_sms'
+            ? rawCategory
+            : '',
+        pc9: String(data.pc9 ?? ''),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
   }
 }

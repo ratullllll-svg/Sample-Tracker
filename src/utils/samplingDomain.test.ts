@@ -409,6 +409,80 @@ test('groupAndOrganizeSamples organizes samples chronologically date-wise and su
   );
 });
 
+test('groupAndOrganizeSamples categorizes samples by today_activity using local stage & update timestamps', () => {
+  const nowMs = new Date(2026, 11, 16, 16, 0, 0, 0).getTime();
+  const seeds = createSeedItems().filter((i) => i.brand === 'levis' && i.category === 'general');
+
+  const sWashRecvEarly = {
+    ...seeds[0],
+    id: 'a1',
+    pc9: '0084U-0016',
+    stages: {
+      ...seeds[0].stages,
+      wash_completed: { checked: true, date: '2026-12-16T09:00', updatedBy: 'Ratul' },
+      wash_received: { checked: true, date: '2026-12-16T10:30', updatedBy: 'Ratul' },
+    },
+    lastUpdatedAt: '2026-12-16T10:30',
+  };
+  const sWashRecvLate = {
+    ...seeds[1],
+    id: 'a2',
+    pc9: '0084V-0033',
+    stages: {
+      ...seeds[1].stages,
+      wash_received: { checked: true, date: '2026-12-16T14:45', updatedBy: 'Ratul' },
+    },
+    lastUpdatedAt: '2026-12-16T14:45',
+  };
+  const sCuttingToday = {
+    ...seeds[2],
+    id: 'a3',
+    pc9: '0084V-0035',
+    stages: {
+      ...seeds[2].stages,
+      cutting_status: { checked: true, date: '2026-12-16T11:15', updatedBy: 'Ratul' },
+    },
+    lastUpdatedAt: '2026-12-16T11:15',
+  };
+  const sDetailsUpdatedToday = {
+    ...seeds[3],
+    id: 'a4',
+    pc9: '0084V-0036',
+    lastUpdatedAt: '2026-12-16T13:00',
+  };
+  const sInactive = {
+    ...seeds[4],
+    id: 'a5',
+    pc9: '0084V-0037',
+    lastUpdatedAt: '2026-12-14T09:00',
+  };
+
+  const groups = groupAndOrganizeSamples(
+    [sInactive, sCuttingToday, sWashRecvEarly, sDetailsUpdatedToday, sWashRecvLate],
+    'today_activity',
+    nowMs,
+  );
+
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    [
+      'Today: Wash Received',
+      'Today: Cutting Status',
+      'Today: Updated Details',
+      'No Activity Today',
+    ],
+  );
+  // Within Today: Wash Received, most recent activity appears first
+  assert.deepEqual(
+    groups[0].items.map((i) => i.id),
+    ['a2', 'a1'],
+  );
+  assert.deepEqual(
+    groups[3].items.map((i) => i.id),
+    ['a5'],
+  );
+});
+
 test('sortDraftsDateWise orders extracted Excel drafts earliest deadline first with TBD last', () => {
   const base = {
     sourceRowNumber: 4,

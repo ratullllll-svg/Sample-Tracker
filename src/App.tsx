@@ -15,12 +15,14 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  ActivityActionType,
   BrandId,
   CategoryId,
   OrganizeMode,
   RecentActivity,
   SampleItem,
   StatusFilter,
+  StoredActivityLog,
   ToastMessage,
 } from './types/sampling';
 import {
@@ -30,7 +32,6 @@ import {
   createSeedItems,
   extractFaCode,
   filterSamples,
-  formatShortDate,
   getStagesFor,
   groupAndOrganizeSamples,
   mergeStagesForCategory,
@@ -46,6 +47,7 @@ import {
   DEFAULT_WORKSPACE_ID,
   deleteSampleInCloud,
   ensureSharedWorkspace,
+  recordActivityLogInCloud,
   sanitizeWorkspaceId,
   subscribeWorkspaceMeta,
   subscribeWorkspaceSamples,
@@ -62,6 +64,7 @@ import {
 } from './utils/excelService';
 import { TopBar } from './components/TopBar';
 import { GeneralSamplingDashboard } from './components/GeneralSamplingDashboard';
+import { RecentActivitySection } from './components/RecentActivitySection';
 import { extractDhlAwbFromPdfFile } from './utils/dhlPdfReader';
 import { SampleCard } from './components/SampleCard';
 import { SampleGroupSection } from './components/SampleGroupSection';
@@ -127,6 +130,7 @@ const USER_KEY = 'dekko_sampling_user';
 const WORKSPACE_KEY = 'dekko_sampling_workspace_id';
 const THEME_KEY = 'dekko_sampling_theme';
 const ORGANIZE_MODE_KEY = 'dekko_organize_mode_v1';
+const ACTIVITY_HISTORY_KEY = 'dekko_activity_history_v1';
 const CHANNEL_NAME = 'dekko_sampling_sync';
 const SHARED_OWNER_ID = 'dekko_team';
 
@@ -137,6 +141,7 @@ function loadInitialOrganizeMode(): OrganizeMode {
     const saved = localStorage.getItem(ORGANIZE_MODE_KEY);
     if (
       saved === 'date' ||
+      saved === 'today_activity' ||
       saved === 'pc5' ||
       saved === 'sample_type' ||
       saved === 'merchandiser' ||
@@ -196,6 +201,19 @@ function loadInitialData(): PersistedState {
   };
 }
 
+function loadInitialActivityLogs(): StoredActivityLog[] {
+  try {
+    const raw = localStorage.getItem(ACTIVITY_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.slice(0, 1000);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return [];
+}
+
 function loadInitialUser(): { user: string; shouldOpenGate: boolean } {
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
@@ -216,6 +234,9 @@ export default function App() {
   const [items, setItems] = useState<SampleItem[]>(initialData.items);
   const [recentActivity, setRecentActivity] = useState<RecentActivity | null>(
     initialData.recentActivity,
+  );
+  const [localActivityLogs, setLocalActivityLogs] = useState<StoredActivityLog[]>(() =>
+    loadInitialActivityLogs(),
   );
   const [currentUser, setCurrentUser] = useState<string>(initialUser.user);
   const [nameModalOpen, setNameModalOpen] = useState<boolean>(initialUser.shouldOpenGate);
@@ -317,19 +338,52 @@ export default function App() {
     (
       updater: (prev: SampleItem[]) => SampleItem[],
       activityText?: string,
-    ): { nextItems: SampleItem[]; nextActivity: RecentActivity | null } => {
+      activityMeta?: {
+        actionType: ActivityActionType;
+        brand?: BrandId | '';
+        category?: CategoryId | '';
+        pc9?: string;
+      },
+    ): {
+      nextItems: SampleItem[];
+      nextActivity: RecentActivity | null;
+      nextLog: StoredActivityLog | null;
+    } => {
       const actor = currentUser || 'Team';
+      const isoTime = new Date().toISOString();
       const nextActivity: RecentActivity | null = activityText
-        ? { text: activityText, user: actor, time: new Date().toISOString() }
+        ? { text: activityText, user: actor, time: isoTime }
         : recentActivity;
+
+      const nextLog: StoredActivityLog | null = activityText
+        ? {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            text: activityText,
+            user: actor,
+            time: isoTime,
+            actionType: activityMeta?.actionType ?? 'other',
+            brand: activityMeta?.brand ?? '',
+            category: activityMeta?.category ?? '',
+            pc9: activityMeta?.pc9 ?? '',
+          }
+        : null;
 
       const nextItems = updater(itemsRef.current);
       setItems(nextItems);
       persistLocal(nextItems, nextActivity);
-      if (activityText && nextActivity) {
+      if (activityText && nextActivity && nextLog) {
         setRecentActivity(nextActivity);
+        setLocalActivityLogs((prev) => {
+          const updated = [nextLog, ...prev].slice(0, 1000);
+          try {
+            localStorage.setItem(ACTIVITY_HISTORY_KEY, JSON.stringify(updated));
+          } catch {
+            // Ignore quota errors
+          }
+          return updated;
+        });
       }
-      return { nextItems, nextActivity };
+      return { nextItems, nextActivity, nextLog };
     },
     [currentUser, persistLocal, recentActivity],
   );
@@ -503,8 +557,8 @@ export default function App() {
   );
 
   const groupedSamples = useMemo(
-    () => groupAndOrganizeSamples(visibleItems, organizeMode),
-    [visibleItems, organizeMode],
+    () => groupAndOrganizeSamples(visibleItems, organizeMode, clockTick),
+    [visibleItems, organizeMode, clockTick],
   );
 
   const activeStages = useMemo(
@@ -774,15 +828,24 @@ export default function App() {
       },
     };
 
-    const { nextActivity } = commitState(
+    const { nextActivity, nextLog } = commitState(
       (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
       `${actor} ${checked ? 'completed' : 'unchecked'} "${stageLabel}" on ${target.pc9}`,
+      {
+        actionType: checked ? 'stage_done' : 'stage_undo',
+        brand: target.brand,
+        category: target.category,
+        pc9: target.pc9,
+      },
     );
 
     runCloudWrite(async () => {
       await updateSampleProgressInCloud(workspaceId, updatedItem);
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -849,15 +912,24 @@ export default function App() {
       },
     };
 
-    const { nextActivity } = commitState(
+    const { nextActivity, nextLog } = commitState(
       (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
       `${actor} saved AWB ${awbValue || '(cleared)'} for ${target.pc9}`,
+      {
+        actionType: 'awb',
+        brand: target.brand,
+        category: target.category,
+        pc9: target.pc9,
+      },
     );
 
     runCloudWrite(async () => {
       await updateSampleProgressInCloud(workspaceId, updatedItem);
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -907,15 +979,24 @@ export default function App() {
         stages: nextStages,
       };
 
-      const { nextActivity } = commitState(
+      const { nextActivity, nextLog } = commitState(
         (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
         `${actor} extracted DHL AWB ${extracted.awbNumber} from PDF for ${target.pc9}`,
+        {
+          actionType: 'dhl_pdf',
+          brand: target.brand,
+          category: target.category,
+          pc9: target.pc9,
+        },
       );
 
       runCloudWrite(async () => {
         await updateSampleProgressInCloud(workspaceId, updatedItem);
         if (nextActivity) {
           await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+        if (nextLog) {
+          await recordActivityLogInCloud(workspaceId, nextLog);
         }
       });
 
@@ -949,7 +1030,7 @@ export default function App() {
     const actor = currentUser || 'Team';
 
     const changedItems: SampleItem[] = [];
-    const { nextActivity } = commitState(
+    const { nextActivity, nextLog } = commitState(
       (prev) =>
         prev.map((item) => {
           if (!idSet.has(item.id)) return item;
@@ -970,12 +1051,21 @@ export default function App() {
           return updated;
         }),
       `${actor} bulk-completed "${stageLabel}" on ${idsToUpdate.length} samples`,
+      {
+        actionType: 'bulk_stage',
+        brand: activeBrand,
+        category: activeCategoryConfig.id,
+        pc9: changedItems[0]?.pc9 ?? '',
+      },
     );
 
     runCloudWrite(async () => {
       await bulkUpdateSamplesProgressInCloud(workspaceId, changedItems);
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -1028,15 +1118,24 @@ export default function App() {
         lastUpdatedAt: timestamp,
       };
 
-      const { nextActivity } = commitState(
+      const { nextActivity, nextLog } = commitState(
         (prev) => prev.map((item) => (item.id === editingId ? updatedItem : item)),
         `${actor} edited details for ${payload.pc9}`,
+        {
+          actionType: 'sample_edit',
+          brand: payload.brand,
+          category: payload.category,
+          pc9: payload.pc9,
+        },
       );
 
       runCloudWrite(async () => {
         await updateSampleDetailsInCloud(workspaceId, updatedItem);
         if (nextActivity) {
           await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        }
+        if (nextLog) {
+          await recordActivityLogInCloud(workspaceId, nextLog);
         }
       });
 
@@ -1074,9 +1173,15 @@ export default function App() {
       lastUpdatedAt: timestamp,
     };
 
-    const { nextActivity } = commitState(
+    const { nextActivity, nextLog } = commitState(
       (prev) => [newItem, ...prev],
       `${actor} added sample ${payload.pc9}`,
+      {
+        actionType: 'sample_add',
+        brand: payload.brand,
+        category: payload.category,
+        pc9: payload.pc9,
+      },
     );
 
     const sortOrder = Math.max(1, 500000 - Math.floor(Date.now() / 1000) % 400000);
@@ -1084,6 +1189,9 @@ export default function App() {
       await createSampleInCloud(workspaceId, SHARED_OWNER_ID, newItem, sortOrder);
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -1101,15 +1209,24 @@ export default function App() {
       return;
     }
     const actor = currentUser || 'Team';
-    const { nextActivity } = commitState(
+    const { nextActivity, nextLog } = commitState(
       (prev) => prev.filter((item) => item.id !== id),
       `${actor} removed sample ${target.pc9}`,
+      {
+        actionType: 'sample_delete',
+        brand: target.brand,
+        category: target.category,
+        pc9: target.pc9,
+      },
     );
 
     runCloudWrite(async () => {
       await deleteSampleInCloud(workspaceId, id);
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -1149,9 +1266,16 @@ export default function App() {
       return;
     }
 
-    const { nextActivity } = commitState(
+    const firstImported = newItems[0];
+    const { nextActivity, nextLog } = commitState(
       (prev) => [...newItems, ...prev],
       `${actor} imported ${newItems.length} samples from ${fileName}`,
+      {
+        actionType: 'excel_import',
+        brand: firstImported?.brand ?? '',
+        category: firstImported?.category ?? '',
+        pc9: firstImported?.pc9 ?? '',
+      },
     );
 
     const startSort = Math.max(1, 400000 - newItems.length * 10);
@@ -1166,9 +1290,10 @@ export default function App() {
       if (nextActivity) {
         await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
+      if (nextLog) {
+        await recordActivityLogInCloud(workspaceId, nextLog);
+      }
     });
-
-    const firstImported = newItems[0];
     if (firstImported) {
       setActiveBrand(firstImported.brand);
       setActiveCategory(firstImported.category);
@@ -1432,20 +1557,16 @@ export default function App() {
           />
         )}
 
-        {recentActivity && (
-          <div
-            data-testid="recent-activity-banner"
-            className="liquid-surface rounded-2xl px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
-          >
-            <span className="min-w-0 break-words">
-              <strong className="font-semibold text-slate-900 dark:text-slate-50">Recent update:</strong>{' '}
-              {recentActivity.text}
-            </span>
-            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
-              {formatShortDate(recentActivity.time)}
-            </span>
-          </div>
-        )}
+        <RecentActivitySection
+          items={items}
+          recentActivity={recentActivity}
+          localLogs={localActivityLogs}
+          workspaceId={workspaceId}
+          cloudReady={cloudReady}
+          activeBrand={activeBrand}
+          activeCategory={activeCategoryConfig.id}
+          nowMs={clockTick}
+        />
 
         <section
           aria-label="Filter and sample actions"
@@ -1478,6 +1599,7 @@ export default function App() {
                 className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
               >
                 <option value="date">Date-Wise (Deadline)</option>
+                <option value="today_activity">Today’s Activity</option>
                 <option value="pc5">Group by PC5</option>
                 <option value="sample_type">Group by Sample Type</option>
                 <option value="merchandiser">Group by Merchandiser</option>

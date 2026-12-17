@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Calendar, ChevronDown, ChevronRight, Layers, Tag, User } from 'lucide-react';
+import { Activity, Calendar, ChevronDown, ChevronRight, Layers, Tag, User } from 'lucide-react';
 import type { OrganizeMode } from '../types/sampling';
 import type { SampleGroup } from '../utils/samplingDomain';
 
@@ -27,11 +27,13 @@ export function SampleGroupSection({
   const Icon =
     mode === 'date'
       ? Calendar
-      : mode === 'pc5'
-        ? Tag
-        : mode === 'merchandiser'
-          ? User
-          : Layers;
+      : mode === 'today_activity'
+        ? Activity
+        : mode === 'pc5'
+          ? Tag
+          : mode === 'merchandiser'
+            ? User
+            : Layers;
 
   const headingText =
     mode === 'date'
