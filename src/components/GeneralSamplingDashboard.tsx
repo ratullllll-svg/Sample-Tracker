@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { CalendarClock, ChevronDown, ChevronUp } from 'lucide-react';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import {
@@ -90,7 +90,7 @@ function formatDeadlineTimingText(row: DeadlineScheduleRow): {
   };
 }
 
-export function GeneralSamplingDashboard({
+export const GeneralSamplingDashboard = memo(function GeneralSamplingDashboard({
   items,
   brand,
   category,
@@ -301,7 +301,7 @@ export function GeneralSamplingDashboard({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
               <div
                 data-testid="gen-kpi-ontime-rate"
-                className={`rounded-2xl p-3 sm:p-4 backdrop-blur-xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.35)] ${onTimeCardClass}`}
+                className={`rounded-2xl p-3 sm:p-4 border shadow-xs ${onTimeCardClass}`}
               >
                 <div className={`text-xs font-semibold ${onTimeHeadingClass}`}>
                   On-Time Meet Due
@@ -322,7 +322,7 @@ export function GeneralSamplingDashboard({
 
               <div
                 data-testid="gen-kpi-due-soon"
-                className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-amber-50/85 dark:bg-amber-500/12 border border-amber-300/65 dark:border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(180,83,9,0.06)] dark:shadow-[inset_0_1px_0_rgba(251,191,36,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+                className="rounded-2xl p-3 sm:p-4 bg-amber-50 dark:bg-amber-500/12 border border-amber-300/70 dark:border-amber-400/25 shadow-xs"
               >
                 <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                   Due Within 2 Days
@@ -337,7 +337,7 @@ export function GeneralSamplingDashboard({
 
               <div
                 data-testid="gen-kpi-overdue"
-                className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-rose-50/85 dark:bg-rose-500/12 border border-rose-300/65 dark:border-rose-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(190,18,60,0.06)] dark:shadow-[inset_0_1px_0_rgba(251,113,133,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+                className="rounded-2xl p-3 sm:p-4 bg-rose-50 dark:bg-rose-500/12 border border-rose-300/70 dark:border-rose-400/25 shadow-xs"
               >
                 <div className="text-xs font-semibold text-rose-900 dark:text-rose-200">
                   Overdue Past Due
@@ -352,7 +352,7 @@ export function GeneralSamplingDashboard({
 
               <div
                 data-testid="gen-kpi-sent-awb"
-                className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-emerald-50/85 dark:bg-emerald-500/12 border border-emerald-300/65 dark:border-emerald-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(5,150,105,0.07)] dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+                className="rounded-2xl p-3 sm:p-4 bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-300/70 dark:border-emerald-400/25 shadow-xs"
               >
                 <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                   Sent / Ready
@@ -579,4 +579,4 @@ export function GeneralSamplingDashboard({
       )}
     </section>
   );
-}
+});

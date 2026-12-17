@@ -1,17 +1,29 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   extractDhlAwbFromText,
   type DhlAwbExtractionResult,
 } from './dhlAwbExtractor';
 
-if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+let pdfjsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
+
+async function loadPdfJs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([pdfjsLib, workerMod]) => {
+      if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+      }
+      return pdfjsLib;
+    });
+  }
+  return pdfjsPromise;
 }
 
 export async function extractTextFromPdfArrayBuffer(
   data: ArrayBuffer | Uint8Array,
 ): Promise<string> {
+  const pdfjsLib = await loadPdfJs();
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   const loadingTask = pdfjsLib.getDocument({
     data: bytes,

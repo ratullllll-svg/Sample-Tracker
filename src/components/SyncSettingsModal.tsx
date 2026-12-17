@@ -79,7 +79,7 @@ export function SyncSettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="sync-modal-title"
-      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 dark:bg-slate-950/75 flex items-center justify-center p-4"
     >
       <div className="liquid-modal rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-900/8 dark:border-white/10">

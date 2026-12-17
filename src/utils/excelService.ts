@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type { WorkSheet } from 'xlsx';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import {
   BRANDS,
@@ -21,7 +21,19 @@ export interface ParsedWorkbookForReview {
   detectedDate: string;
 }
 
-function sheetToExpandedMatrix(sheet: XLSX.WorkSheet): unknown[][] {
+let xlsxPromise: Promise<typeof import('xlsx')> | null = null;
+
+function loadXlsx() {
+  if (!xlsxPromise) {
+    xlsxPromise = import('xlsx');
+  }
+  return xlsxPromise;
+}
+
+function sheetToExpandedMatrix(
+  XLSX: typeof import('xlsx'),
+  sheet: WorkSheet,
+): unknown[][] {
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     defval: '',
@@ -60,7 +72,7 @@ export async function parseExcelWorkbookForReview(
   existingItems: SampleItem[],
   actorName: string,
 ): Promise<ParsedWorkbookForReview> {
-  const data = await file.arrayBuffer();
+  const [XLSX, data] = await Promise.all([loadXlsx(), file.arrayBuffer()]);
   const workbook = XLSX.read(data, { type: 'array', cellDates: false });
   const sheetNames = workbook.SheetNames || [];
   if (sheetNames.length === 0) {
@@ -77,7 +89,7 @@ export async function parseExcelWorkbookForReview(
   for (const sheetName of sheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const matrix = sheetToExpandedMatrix(sheet);
+    const matrix = sheetToExpandedMatrix(XLSX, sheet);
     try {
       const parsed = parseRequisitionRows(
         matrix,
@@ -120,15 +132,16 @@ export async function parseExcelRequisitionFile(
   existingItems: SampleItem[],
   actorName: string,
 ): Promise<ParsedRequisitionResult> {
-  const data = await file.arrayBuffer();
+  const [XLSX, data] = await Promise.all([loadXlsx(), file.arrayBuffer()]);
   const workbook = XLSX.read(data, { type: 'array', cellDates: false });
   const sheetName = workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
-  const rows = sheetToExpandedMatrix(sheet);
+  const rows = sheetToExpandedMatrix(XLSX, sheet);
   return parseRequisitionRows(rows, existingItems, actorName, undefined, sheetName);
 }
 
-export function downloadRequisitionTemplate(): void {
+export async function downloadRequisitionTemplate(): Promise<void> {
+  const XLSX = await loadXlsx();
   const wsData = [
     ['Dekko Isho Group — Sample Requisition Format'],
     ['Buyer:', "Levi's", 'Merchandiser:', 'Ratul', 'Date:', '10-Apr-26'],
@@ -159,14 +172,15 @@ export function downloadRequisitionTemplate(): void {
   XLSX.writeFile(wb, 'Dekko_Isho_Sample_Requisition_Template.xlsx');
 }
 
-export function exportCategoryToExcel(
+export async function exportCategoryToExcel(
   items: SampleItem[],
   brand: BrandId,
   category: CategoryId,
-): number {
+): Promise<number> {
   const filtered = items.filter((item) => item.brand === brand && item.category === category);
   if (filtered.length === 0) return 0;
 
+  const XLSX = await loadXlsx();
   const organized = groupAndOrganizeSamples(filtered, 'date').flatMap((g) => g.items);
   const stages = getStagesFor(brand, category);
   const rows = organized.map((item) => {

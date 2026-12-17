@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Download,
   Plus,
@@ -52,19 +61,13 @@ import {
   type ParsedWorkbookForReview,
 } from './utils/excelService';
 import { TopBar } from './components/TopBar';
-import { GllSummaryDashboard } from './components/GllSummaryDashboard';
 import { GeneralSamplingDashboard } from './components/GeneralSamplingDashboard';
-import { UploadRequisitionPanel } from './components/UploadRequisitionPanel';
 import { extractDhlAwbFromPdfFile } from './utils/dhlPdfReader';
 import { SampleCard } from './components/SampleCard';
 import { SampleGroupSection } from './components/SampleGroupSection';
 import { NameGateModal } from './components/NameGateModal';
-import { AddSampleModal, type NewSamplePayload } from './components/AddSampleModal';
-import { ImportReviewModal } from './components/ImportReviewModal';
-import { SyncSettingsModal } from './components/SyncSettingsModal';
+import type { NewSamplePayload } from './components/AddSampleModal';
 import { BulkActionBar } from './components/BulkActionBar';
-import { DeleteConfirmModal } from './components/DeleteConfirmModal';
-import { AlertsDrawerModal } from './components/AlertsDrawerModal';
 import {
   computeAllSlaAlerts,
   indexAlertsBySampleId,
@@ -80,6 +83,44 @@ import {
   sendTestPushNotification,
   type NotificationPermissionState,
 } from './utils/pushNotifications';
+
+const GllSummaryDashboard = lazy(() =>
+  import('./components/GllSummaryDashboard').then((m) => ({
+    default: m.GllSummaryDashboard,
+  })),
+);
+const UploadRequisitionPanel = lazy(() =>
+  import('./components/UploadRequisitionPanel').then((m) => ({
+    default: m.UploadRequisitionPanel,
+  })),
+);
+const AddSampleModal = lazy(() =>
+  import('./components/AddSampleModal').then((m) => ({
+    default: m.AddSampleModal,
+  })),
+);
+const ImportReviewModal = lazy(() =>
+  import('./components/ImportReviewModal').then((m) => ({
+    default: m.ImportReviewModal,
+  })),
+);
+const SyncSettingsModal = lazy(() =>
+  import('./components/SyncSettingsModal').then((m) => ({
+    default: m.SyncSettingsModal,
+  })),
+);
+const DeleteConfirmModal = lazy(() =>
+  import('./components/DeleteConfirmModal').then((m) => ({
+    default: m.DeleteConfirmModal,
+  })),
+);
+const AlertsDrawerModal = lazy(() =>
+  import('./components/AlertsDrawerModal').then((m) => ({
+    default: m.AlertsDrawerModal,
+  })),
+);
+
+const EMPTY_ALERTS: SlaAlert[] = [];
 
 const STORAGE_KEY = 'dekko_sampling_tracker_v2';
 const USER_KEY = 'dekko_sampling_user';
@@ -447,16 +488,18 @@ export default function App() {
     brandConfig.categories.find((c) => c.id === activeCategory) ||
     brandConfig.categories[0];
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const visibleItems = useMemo(
     () =>
       filterSamples(
         items,
         activeBrand,
         activeCategoryConfig.id,
-        searchQuery,
+        deferredSearchQuery,
         statusFilter,
       ),
-    [items, activeBrand, activeCategoryConfig.id, searchQuery, statusFilter],
+    [items, activeBrand, activeCategoryConfig.id, deferredSearchQuery, statusFilter],
   );
 
   const groupedSamples = useMemo(
@@ -682,14 +725,14 @@ export default function App() {
     showToast(`Active merchandiser: ${name}`, 'success');
   };
 
-  const handleToggleSelect = (id: string) => {
+  const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const handleToggleSelectAll = () => {
     if (allVisibleSelected) {
@@ -699,14 +742,14 @@ export default function App() {
     }
   };
 
-  const handleToggleExpand = (id: string) => {
+  const handleToggleExpand = useCallback((id: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const handleToggleStage = (itemId: string, stageId: string, checked: boolean) => {
     const target = items.find((i) => i.id === itemId);
@@ -1135,22 +1178,36 @@ export default function App() {
     showToast(`Added ${newItems.length} reviewed samples from ${fileName}`, 'success');
   };
 
-  const handleExportView = () => {
-    const exportedCount = exportCategoryToExcel(
-      items,
-      activeBrand,
-      activeCategoryConfig.id,
-    );
-    if (exportedCount === 0) {
-      showToast('No samples in this category to export.', 'info');
-    } else {
-      showToast(`Exported ${exportedCount} samples to Excel`, 'success');
+  const handleExportView = async () => {
+    try {
+      const exportedCount = await exportCategoryToExcel(
+        items,
+        activeBrand,
+        activeCategoryConfig.id,
+      );
+      if (exportedCount === 0) {
+        showToast('No samples in this category to export.', 'info');
+      } else {
+        showToast(`Exported ${exportedCount} samples to Excel`, 'success');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to export Excel file.',
+        'error',
+      );
     }
   };
 
-  const handleDownloadTemplate = () => {
-    downloadRequisitionTemplate();
-    showToast('Downloaded sample requisition template', 'success');
+  const handleDownloadTemplate = async () => {
+    try {
+      await downloadRequisitionTemplate();
+      showToast('Downloaded sample requisition template', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to download Excel template.',
+        'error',
+      );
+    }
   };
 
   const handleDownloadBackup = () => {
@@ -1166,6 +1223,28 @@ export default function App() {
     URL.revokeObjectURL(url);
     showToast('Downloaded JSON backup', 'success');
   };
+
+  const handleEditCardItem = useCallback((target: SampleItem) => {
+    setEditingItem(target);
+  }, []);
+
+  const handleRequestDeleteItem = useCallback((id: string) => {
+    const found = itemsRef.current.find((i) => i.id === id) || null;
+    setDeleteTarget(found);
+  }, []);
+
+  const handleDragStartCard = useCallback((id: string) => {
+    setDraggedId(id);
+  }, []);
+
+  const handleDragOverCard = useCallback((id: string) => {
+    setDragOverId(id);
+  }, []);
+
+  const handleDragEndCard = useCallback(() => {
+    setDraggedId(null);
+    setDragOverId(null);
+  }, []);
 
   const handleDropOnItem = (targetId: string) => {
     if (!draggedId || draggedId === targetId) {
@@ -1206,6 +1285,52 @@ export default function App() {
       }
     }, 100);
   };
+
+  const latestHandlersRef = useRef({
+    handleToggleStage,
+    handleUpdateStageDate,
+    handleSaveAwb,
+    handleUploadDhlPdfForSample,
+    handleDropOnItem,
+    handleJumpToDeadlineGroup,
+  });
+  latestHandlersRef.current = {
+    handleToggleStage,
+    handleUpdateStageDate,
+    handleSaveAwb,
+    handleUploadDhlPdfForSample,
+    handleDropOnItem,
+    handleJumpToDeadlineGroup,
+  };
+
+  const stableToggleStage = useCallback(
+    (itemId: string, stageId: string, checked: boolean) =>
+      latestHandlersRef.current.handleToggleStage(itemId, stageId, checked),
+    [],
+  );
+  const stableUpdateStageDate = useCallback(
+    (itemId: string, stageId: string, dateValue: string) =>
+      latestHandlersRef.current.handleUpdateStageDate(itemId, stageId, dateValue),
+    [],
+  );
+  const stableSaveAwb = useCallback(
+    (itemId: string, awbValue: string) =>
+      latestHandlersRef.current.handleSaveAwb(itemId, awbValue),
+    [],
+  );
+  const stableUploadDhlPdf = useCallback(
+    (itemId: string, file: File) =>
+      latestHandlersRef.current.handleUploadDhlPdfForSample(itemId, file),
+    [],
+  );
+  const stableDropOnItem = useCallback(
+    (targetId: string) => latestHandlersRef.current.handleDropOnItem(targetId),
+    [],
+  );
+  const stableJumpToDeadlineGroup = useCallback(
+    (groupKey: string) => latestHandlersRef.current.handleJumpToDeadlineGroup(groupKey),
+    [],
+  );
 
   const showGllDashboard =
     activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms';
@@ -1275,15 +1400,27 @@ export default function App() {
           </div>
         </div>
 
-        <UploadRequisitionPanel
-          isOpen={uploadOpen}
-          onClose={() => setUploadOpen(false)}
-          onFileSelected={handleExcelFile}
-          onDownloadTemplate={handleDownloadTemplate}
-        />
+        {uploadOpen && (
+          <Suspense fallback={null}>
+            <UploadRequisitionPanel
+              isOpen={uploadOpen}
+              onClose={() => setUploadOpen(false)}
+              onFileSelected={handleExcelFile}
+              onDownloadTemplate={() => void handleDownloadTemplate()}
+            />
+          </Suspense>
+        )}
 
         {showGllDashboard ? (
-          <GllSummaryDashboard items={items} />
+          <Suspense
+            fallback={
+              <div className="liquid-surface rounded-2xl p-6 text-xs text-slate-500 dark:text-slate-400">
+                Loading summary dashboard...
+              </div>
+            }
+          >
+            <GllSummaryDashboard items={items} />
+          </Suspense>
         ) : (
           <GeneralSamplingDashboard
             items={items}
@@ -1291,7 +1428,7 @@ export default function App() {
             category={activeCategoryConfig.id}
             categoryName={activeCategoryConfig.name}
             nowMs={clockTick}
-            onJumpToDeadlineGroup={handleJumpToDeadlineGroup}
+            onJumpToDeadlineGroup={stableJumpToDeadlineGroup}
           />
         )}
 
@@ -1378,7 +1515,7 @@ export default function App() {
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleExportView}
+              onClick={() => void handleExportView()}
               className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
@@ -1446,28 +1583,22 @@ export default function App() {
               <SampleCard
                 key={item.id}
                 item={item}
-                alerts={alertsBySampleId.get(item.id) || []}
+                alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
                 isSelected={selectedIds.has(item.id)}
                 isExpanded={expandedIds.has(item.id)}
                 isDragTarget={dragOverId === item.id && draggedId !== item.id}
                 onToggleSelect={handleToggleSelect}
                 onToggleExpand={handleToggleExpand}
-                onToggleStage={handleToggleStage}
-                onUpdateStageDate={handleUpdateStageDate}
-                onSaveAwb={handleSaveAwb}
-                onUploadDhlPdf={handleUploadDhlPdfForSample}
-                onEditItem={(target) => setEditingItem(target)}
-                onDeleteItem={(id) => {
-                  const found = items.find((i) => i.id === id) || null;
-                  setDeleteTarget(found);
-                }}
-                onDragStart={(id) => setDraggedId(id)}
-                onDragOverItem={(id) => setDragOverId(id)}
-                onDropOnItem={handleDropOnItem}
-                onDragEnd={() => {
-                  setDraggedId(null);
-                  setDragOverId(null);
-                }}
+                onToggleStage={stableToggleStage}
+                onUpdateStageDate={stableUpdateStageDate}
+                onSaveAwb={stableSaveAwb}
+                onUploadDhlPdf={stableUploadDhlPdf}
+                onEditItem={handleEditCardItem}
+                onDeleteItem={handleRequestDeleteItem}
+                onDragStart={handleDragStartCard}
+                onDragOverItem={handleDragOverCard}
+                onDropOnItem={stableDropOnItem}
+                onDragEnd={handleDragEndCard}
               />
             ))
           ) : (
@@ -1493,28 +1624,22 @@ export default function App() {
                       <SampleCard
                         key={item.id}
                         item={item}
-                        alerts={alertsBySampleId.get(item.id) || []}
+                        alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
                         isSelected={selectedIds.has(item.id)}
                         isExpanded={expandedIds.has(item.id)}
                         isDragTarget={dragOverId === item.id && draggedId !== item.id}
                         onToggleSelect={handleToggleSelect}
                         onToggleExpand={handleToggleExpand}
-                        onToggleStage={handleToggleStage}
-                        onUpdateStageDate={handleUpdateStageDate}
-                        onSaveAwb={handleSaveAwb}
-                        onUploadDhlPdf={handleUploadDhlPdfForSample}
-                        onEditItem={(target) => setEditingItem(target)}
-                        onDeleteItem={(id) => {
-                          const found = items.find((i) => i.id === id) || null;
-                          setDeleteTarget(found);
-                        }}
-                        onDragStart={(id) => setDraggedId(id)}
-                        onDragOverItem={(id) => setDragOverId(id)}
-                        onDropOnItem={handleDropOnItem}
-                        onDragEnd={() => {
-                          setDraggedId(null);
-                          setDragOverId(null);
-                        }}
+                        onToggleStage={stableToggleStage}
+                        onUpdateStageDate={stableUpdateStageDate}
+                        onSaveAwb={stableSaveAwb}
+                        onUploadDhlPdf={stableUploadDhlPdf}
+                        onEditItem={handleEditCardItem}
+                        onDeleteItem={handleRequestDeleteItem}
+                        onDragStart={handleDragStartCard}
+                        onDragOverItem={handleDragOverCard}
+                        onDropOnItem={stableDropOnItem}
+                        onDragEnd={handleDragEndCard}
                       />
                     ))}
                   </SampleGroupSection>
@@ -1540,57 +1665,77 @@ export default function App() {
         onClose={() => setNameModalOpen(false)}
       />
 
-      <AddSampleModal
-        isOpen={addModalOpen || Boolean(editingItem)}
-        editingItem={editingItem}
-        defaultBrand={activeBrand}
-        defaultCategory={activeCategoryConfig.id}
-        defaultMerchandiser={currentUser}
-        onClose={() => {
-          setAddModalOpen(false);
-          setEditingItem(null);
-        }}
-        onSubmit={handleSaveSample}
-      />
+      {(addModalOpen || Boolean(editingItem)) && (
+        <Suspense fallback={null}>
+          <AddSampleModal
+            isOpen={addModalOpen || Boolean(editingItem)}
+            editingItem={editingItem}
+            defaultBrand={activeBrand}
+            defaultCategory={activeCategoryConfig.id}
+            defaultMerchandiser={currentUser}
+            onClose={() => {
+              setAddModalOpen(false);
+              setEditingItem(null);
+            }}
+            onSubmit={handleSaveSample}
+          />
+        </Suspense>
+      )}
 
-      <ImportReviewModal
-        reviewData={pendingImportReview}
-        existingItems={items}
-        currentUser={currentUser}
-        onCancel={() => setPendingImportReview(null)}
-        onConfirmImport={handleConfirmImportReview}
-      />
+      {Boolean(pendingImportReview) && (
+        <Suspense fallback={null}>
+          <ImportReviewModal
+            reviewData={pendingImportReview}
+            existingItems={items}
+            currentUser={currentUser}
+            onCancel={() => setPendingImportReview(null)}
+            onConfirmImport={handleConfirmImportReview}
+          />
+        </Suspense>
+      )}
 
-      <SyncSettingsModal
-        isOpen={syncModalOpen}
-        cloudConnected={cloudReady}
-        workspaceId={workspaceId}
-        sampleCount={items.length}
-        syncBusy={syncBusy}
-        onClose={() => setSyncModalOpen(false)}
-        onPushLocalToCloud={handlePushLocalToCloud}
-        onSwitchWorkspace={handleSwitchWorkspace}
-        onDownloadBackup={handleDownloadBackup}
-      />
+      {syncModalOpen && (
+        <Suspense fallback={null}>
+          <SyncSettingsModal
+            isOpen={syncModalOpen}
+            cloudConnected={cloudReady}
+            workspaceId={workspaceId}
+            sampleCount={items.length}
+            syncBusy={syncBusy}
+            onClose={() => setSyncModalOpen(false)}
+            onPushLocalToCloud={handlePushLocalToCloud}
+            onSwitchWorkspace={handleSwitchWorkspace}
+            onDownloadBackup={handleDownloadBackup}
+          />
+        </Suspense>
+      )}
 
-      <DeleteConfirmModal
-        item={deleteTarget}
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={handleConfirmDelete}
-      />
+      {Boolean(deleteTarget) && (
+        <Suspense fallback={null}>
+          <DeleteConfirmModal
+            item={deleteTarget}
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        </Suspense>
+      )}
 
-      <AlertsDrawerModal
-        isOpen={alertsModalOpen}
-        alerts={slaAlerts}
-        pushPermission={pushPermission}
-        pushEnabled={pushEnabled}
-        onClose={() => setAlertsModalOpen(false)}
-        onEnablePush={handleEnablePush}
-        onRecheckPermission={handleRecheckPermission}
-        onTogglePushEnabled={handleTogglePushEnabled}
-        onSendTestPush={handleSendTestPush}
-        onJumpToSample={handleJumpToAlertSample}
-      />
+      {alertsModalOpen && (
+        <Suspense fallback={null}>
+          <AlertsDrawerModal
+            isOpen={alertsModalOpen}
+            alerts={slaAlerts}
+            pushPermission={pushPermission}
+            pushEnabled={pushEnabled}
+            onClose={() => setAlertsModalOpen(false)}
+            onEnablePush={handleEnablePush}
+            onRecheckPermission={handleRecheckPermission}
+            onTogglePushEnabled={handleTogglePushEnabled}
+            onSendTestPush={handleSendTestPush}
+            onJumpToSample={handleJumpToAlertSample}
+          />
+        </Suspense>
+      )}
 
       <div
         aria-live="polite"
@@ -1601,7 +1746,7 @@ export default function App() {
             key={toast.id}
             className={`px-4 py-2.5 rounded-full text-xs font-semibold pointer-events-auto ${
               toast.type === 'error'
-                ? 'bg-rose-600/95 text-white shadow-lg border border-rose-400/30 backdrop-blur-md'
+                ? 'bg-rose-600 text-white shadow-lg border border-rose-400/30'
                 : 'liquid-modal text-slate-900 dark:text-slate-50'
             }`}
           >

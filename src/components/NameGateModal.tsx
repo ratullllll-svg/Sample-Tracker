@@ -47,7 +47,7 @@ export function NameGateModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="name-gate-title"
-      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 dark:bg-slate-950/75 flex items-center justify-center p-4"
     >
       <div className="liquid-modal rounded-3xl w-full max-w-md p-6 sm:p-7 relative">
         {canDismiss && (

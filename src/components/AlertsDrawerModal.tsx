@@ -91,7 +91,7 @@ export function AlertsDrawerModal({
       aria-modal="true"
       aria-labelledby="sla-alerts-title"
       data-testid="sla-alerts-modal"
-      className="fixed inset-0 z-50 bg-slate-950/45 dark:bg-slate-950/70 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 dark:bg-slate-950/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div className="liquid-modal rounded-t-3xl sm:rounded-3xl w-full max-w-2xl max-h-[90vh] sm:max-h-[88vh] flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
         <div className="px-4 sm:px-5 py-4 border-b border-slate-900/8 dark:border-white/10 flex items-start justify-between gap-3 shrink-0">

@@ -179,7 +179,7 @@ export function AddSampleModal({
       aria-modal="true"
       aria-labelledby="add-sample-title"
       data-testid={isEditing ? 'edit-sample-modal' : 'add-sample-modal'}
-      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 dark:bg-slate-950/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div className="liquid-modal rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[92vh] sm:max-h-[90vh] overflow-y-auto p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-900/8 dark:border-white/10">

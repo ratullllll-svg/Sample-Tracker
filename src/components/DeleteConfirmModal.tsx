@@ -19,7 +19,7 @@ export function DeleteConfirmModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="delete-sample-title"
-      className="fixed inset-0 z-50 bg-slate-950/35 dark:bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 dark:bg-slate-950/75 flex items-center justify-center p-4"
     >
       <div className="liquid-modal rounded-3xl w-full max-w-sm p-6">
         <div className="flex items-start gap-3">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -40,7 +40,7 @@ interface SampleCardProps {
   onDragEnd: () => void;
 }
 
-export function SampleCard({
+export const SampleCard = memo(function SampleCard({
   item,
   alerts = [],
   isSelected,
@@ -107,7 +107,7 @@ export function SampleCard({
       }}
       onDragEnd={onDragEnd}
       data-testid={`sample-card-${item.pc9}`}
-      className={`liquid-surface liquid-card-hover rounded-2xl ${
+      className={`liquid-surface liquid-card-hover sample-card-perf rounded-2xl ${
         isDragTarget
           ? 'ring-2 ring-slate-900/35 dark:ring-white/40'
           : isSelected
@@ -243,7 +243,7 @@ export function SampleCard({
             </div>
             <div className="w-full h-1.5 bg-slate-900/8 dark:bg-white/10 rounded-full overflow-hidden">
               <div
-                className="h-full rounded-full transition-all duration-200"
+                className="h-full rounded-full"
                 style={{
                   width: `${pct}%`,
                   backgroundColor: isComplete ? '#16A34A' : brandAccent,
@@ -453,4 +453,4 @@ export function SampleCard({
       )}
     </article>
   );
-}
+});

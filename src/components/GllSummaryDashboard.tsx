@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import type { GllMetric, SampleItem } from '../types/sampling';
 import { computeGllDashboardStats } from '../utils/samplingDomain';
 
@@ -40,7 +41,9 @@ function getBaselineTickClass(metric: GllMetric): string {
   }
 }
 
-export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
+export const GllSummaryDashboard = memo(function GllSummaryDashboard({
+  items,
+}: GllSummaryDashboardProps) {
   const {
     metrics,
     stageMetrics,
@@ -52,7 +55,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
     readyPct,
     axisMax,
     axisTicks,
-  } = computeGllDashboardStats(items);
+  } = useMemo(() => computeGllDashboardStats(items), [items]);
 
   return (
     <section
@@ -117,7 +120,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
           <div
             data-testid="gll-kpi-total"
-            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-white/75 dark:bg-white/[0.07] border border-slate-900/10 dark:border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_6px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 bg-white dark:bg-white/[0.06] border border-slate-900/10 dark:border-white/15 shadow-xs"
           >
             <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               Total PC9
@@ -132,7 +135,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
 
           <div
             data-testid="gll-kpi-cutting-pending"
-            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-amber-50/85 dark:bg-amber-500/12 border border-amber-300/65 dark:border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(180,83,9,0.06)] dark:shadow-[inset_0_1px_0_rgba(251,191,36,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 bg-amber-50 dark:bg-amber-500/12 border border-amber-300/70 dark:border-amber-400/25 shadow-xs"
           >
             <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
               Cutting Pending
@@ -147,7 +150,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
 
           <div
             data-testid="gll-kpi-sewing-pending"
-            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-sky-50/85 dark:bg-sky-500/12 border border-sky-300/65 dark:border-sky-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(2,132,199,0.07)] dark:shadow-[inset_0_1px_0_rgba(56,189,248,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 bg-sky-50 dark:bg-sky-500/12 border border-sky-300/70 dark:border-sky-400/25 shadow-xs"
           >
             <div className="text-xs font-semibold text-sky-900 dark:text-sky-200">
               Sewing Pending
@@ -162,7 +165,7 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
 
           <div
             data-testid="gll-kpi-ready-to-sent"
-            className="rounded-2xl p-3 sm:p-4 backdrop-blur-xl bg-emerald-50/85 dark:bg-emerald-500/12 border border-emerald-300/65 dark:border-emerald-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_6px_20px_rgba(5,150,105,0.07)] dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.16),0_8px_24px_rgba(0,0,0,0.35)]"
+            className="rounded-2xl p-3 sm:p-4 bg-emerald-50 dark:bg-emerald-500/12 border border-emerald-300/70 dark:border-emerald-400/25 shadow-xs"
           >
             <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
               Ready to Sent
@@ -246,4 +249,4 @@ export function GllSummaryDashboard({ items }: GllSummaryDashboardProps) {
       </div>
     </section>
   );
-}
+});
