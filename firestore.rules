@@ -47,7 +47,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'workspaceId', 'ownerId', 'brand', 'category', 'pc5', 'pc9', 'gender',
-          'color', 'fabric', 'faCode', 'sampleType', 'size', 'qty', 'deadline',
+          'color', 'fabric', 'faCode', 'sampleType', 'season', 'size', 'qty', 'deadline',
           'merchandiser', 'awbNumber', 'sortOrder', 'stages', 'lastUpdatedBy',
           'lastUpdatedAt', 'createdAt', 'updatedAt'
         ])
@@ -62,6 +62,7 @@ service cloud.firestore {
         && data.fabric is string && data.fabric.size() <= 240
         && data.faCode is string && data.faCode.size() >= 1 && data.faCode.size() <= 40
         && data.sampleType is string && data.sampleType.size() >= 1 && data.sampleType.size() <= 80
+        && (!('season' in data) || (data.season is string && data.season.size() <= 40))
         && data.size is string && data.size.size() >= 1 && data.size.size() <= 30
         && data.qty is int && data.qty >= 1 && data.qty <= 100000
         && data.deadline is string && data.deadline.size() <= 40
@@ -144,7 +145,7 @@ service cloud.firestore {
           && workspaceExists(workspaceId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'brand', 'category', 'pc5', 'pc9', 'gender', 'color', 'fabric', 'faCode',
-            'sampleType', 'size', 'qty', 'deadline', 'merchandiser', 'awbNumber',
+            'sampleType', 'season', 'size', 'qty', 'deadline', 'merchandiser', 'awbNumber',
             'sortOrder', 'stages', 'lastUpdatedBy', 'lastUpdatedAt', 'updatedAt'
           ]);
 

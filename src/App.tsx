@@ -9,9 +9,13 @@ import {
   useState,
 } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Download,
+  Mail,
   Plus,
   Search,
+  SlidersHorizontal,
   Upload,
 } from 'lucide-react';
 import type {
@@ -26,36 +30,32 @@ import type {
   ToastMessage,
 } from './types/sampling';
 import {
+  applyBulkEditToSamples,
   BRANDS,
   buildEmptyStages,
   buildSampleItemsFromDrafts,
   createSeedItems,
+  DEFAULT_WORKSPACE_ID,
   extractFaCode,
   filterSamples,
+  getInitialVisibleCardLimit,
+  getSampleTypeFilterOptions,
+  getSeasonFilterOptions,
   getStagesFor,
   groupAndOrganizeSamples,
   mergeStagesForCategory,
   nowLocalInput,
+  paginateSampleGroups,
   reorderSampleItems,
+  sanitizeWorkspaceId,
   sortDraftsDateWise,
+  type BulkEditSamplePatch,
   type ReviewDraftItem,
 } from './utils/samplingDomain';
 import {
-  batchCreateSamplesInCloud,
-  bulkUpdateSamplesProgressInCloud,
-  createSampleInCloud,
-  DEFAULT_WORKSPACE_ID,
-  deleteSampleInCloud,
-  ensureSharedWorkspace,
-  recordActivityLogInCloud,
-  sanitizeWorkspaceId,
-  subscribeWorkspaceMeta,
-  subscribeWorkspaceSamples,
-  updateSampleDetailsInCloud,
-  updateSampleProgressInCloud,
-  updateSamplesSortOrderInCloud,
-  updateWorkspaceActivityInCloud,
-} from './utils/firestoreSync';
+  isOutlookSummaryCategory,
+  type OutlookLaunchMode,
+} from './utils/outlookSummary';
 import {
   downloadRequisitionTemplate,
   exportCategoryToExcel,
@@ -63,9 +63,7 @@ import {
   type ParsedWorkbookForReview,
 } from './utils/excelService';
 import { TopBar } from './components/TopBar';
-import { GeneralSamplingDashboard } from './components/GeneralSamplingDashboard';
 import { RecentActivitySection } from './components/RecentActivitySection';
-import { extractDhlAwbFromPdfFile } from './utils/dhlPdfReader';
 import { SampleCard } from './components/SampleCard';
 import { SampleGroupSection } from './components/SampleGroupSection';
 import { NameGateModal } from './components/NameGateModal';
@@ -87,6 +85,19 @@ import {
   type NotificationPermissionState,
 } from './utils/pushNotifications';
 
+let firestoreSyncPromise: Promise<typeof import('./utils/firestoreSync')> | null = null;
+function loadFirestoreSync() {
+  if (!firestoreSyncPromise) {
+    firestoreSyncPromise = import('./utils/firestoreSync');
+  }
+  return firestoreSyncPromise;
+}
+
+const GeneralSamplingDashboard = lazy(() =>
+  import('./components/GeneralSamplingDashboard').then((m) => ({
+    default: m.GeneralSamplingDashboard,
+  })),
+);
 const GllSummaryDashboard = lazy(() =>
   import('./components/GllSummaryDashboard').then((m) => ({
     default: m.GllSummaryDashboard,
@@ -122,6 +133,16 @@ const AlertsDrawerModal = lazy(() =>
     default: m.AlertsDrawerModal,
   })),
 );
+const BulkEditModal = lazy(() =>
+  import('./components/BulkEditModal').then((m) => ({
+    default: m.BulkEditModal,
+  })),
+);
+const OutlookSummaryModal = lazy(() =>
+  import('./components/OutlookSummaryModal').then((m) => ({
+    default: m.OutlookSummaryModal,
+  })),
+);
 
 const EMPTY_ALERTS: SlaAlert[] = [];
 
@@ -130,9 +151,18 @@ const USER_KEY = 'dekko_sampling_user';
 const WORKSPACE_KEY = 'dekko_sampling_workspace_id';
 const THEME_KEY = 'dekko_sampling_theme';
 const ORGANIZE_MODE_KEY = 'dekko_organize_mode_v1';
+const FILTER_PANEL_COLLAPSED_KEY = 'dekko_filter_panel_collapsed_v1';
 const ACTIVITY_HISTORY_KEY = 'dekko_activity_history_v1';
 const CHANNEL_NAME = 'dekko_sampling_sync';
 const SHARED_OWNER_ID = 'dekko_team';
+const MAX_LOCAL_ACTIVITY_LOGS = 120;
+const CARD_PAGE_INCREMENT = 24;
+
+function getInitialCardBudget(): number {
+  if (typeof window === 'undefined') return 28;
+  const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return getInitialVisibleCardLimit(window.innerWidth < 640, devMem);
+}
 
 type ThemeMode = 'light' | 'dark';
 
@@ -153,6 +183,14 @@ function loadInitialOrganizeMode(): OrganizeMode {
     // Ignore storage errors
   }
   return 'date';
+}
+
+function loadInitialFilterPanelCollapsed(): boolean {
+  try {
+    return localStorage.getItem(FILTER_PANEL_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 function loadInitialTheme(): ThemeMode {
@@ -206,7 +244,7 @@ function loadInitialActivityLogs(): StoredActivityLog[] {
     const raw = localStorage.getItem(ACTIVITY_HISTORY_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.slice(0, 1000);
+      if (Array.isArray(parsed)) return parsed.slice(0, MAX_LOCAL_ACTIVITY_LOGS);
     }
   } catch {
     // Ignore storage read errors
@@ -268,8 +306,13 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState<CategoryId>('general');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [sampleTypeFilter, setSampleTypeFilter] = useState<string>('all');
+  const [seasonFilter, setSeasonFilter] = useState<string>('all');
   const [organizeMode, setOrganizeMode] = useState<OrganizeMode>(() =>
     loadInitialOrganizeMode(),
+  );
+  const [filterPanelCollapsed, setFilterPanelCollapsed] = useState<boolean>(() =>
+    loadInitialFilterPanelCollapsed(),
   );
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
 
@@ -283,6 +326,8 @@ export default function App() {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SampleItem | null>(null);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [bulkEditModalOpen, setBulkEditModalOpen] = useState(false);
+  const [outlookSummaryModalOpen, setOutlookSummaryModalOpen] = useState(false);
   const [pushPermission, setPushPermission] = useState<NotificationPermissionState>(() =>
     getNotificationPermission(),
   );
@@ -290,12 +335,19 @@ export default function App() {
     loadPushEnabledPreference(),
   );
   const [clockTick, setClockTick] = useState<number>(() => Date.now());
+  const [visibleCardLimit, setVisibleCardLimit] = useState<number>(() =>
+    getInitialCardBudget(),
+  );
+  const [pdfExtractingItemId, setPdfExtractingItemId] = useState<string | null>(null);
 
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const sharedPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPdfItemIdRef = useRef<string | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef<SampleItem[]>(items);
   itemsRef.current = items;
   const recentActivityRef = useRef<RecentActivity | null>(recentActivity);
@@ -374,7 +426,7 @@ export default function App() {
       if (activityText && nextActivity && nextLog) {
         setRecentActivity(nextActivity);
         setLocalActivityLogs((prev) => {
-          const updated = [nextLog, ...prev].slice(0, 1000);
+          const updated = [nextLog, ...prev].slice(0, MAX_LOCAL_ACTIVITY_LOGS);
           try {
             localStorage.setItem(ACTIVITY_HISTORY_KEY, JSON.stringify(updated));
           } catch {
@@ -394,13 +446,15 @@ export default function App() {
 
     const connectSharedWorkspace = async () => {
       try {
-        const result = await ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
+        const fsSync = await loadFirestoreSync();
+        if (!active) return;
+        const result = await fsSync.ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
         if (!active) return;
 
         if (result.shouldSeed) {
           const seedSource =
             itemsRef.current.length > 0 ? itemsRef.current : createSeedItems();
-          await batchCreateSamplesInCloud(
+          await fsSync.batchCreateSamplesInCloud(
             result.workspaceId,
             SHARED_OWNER_ID,
             seedSource,
@@ -420,49 +474,79 @@ export default function App() {
       }
     };
 
-    void connectSharedWorkspace();
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+
+    if (typeof winWithIdle.requestIdleCallback === 'function') {
+      idleId = winWithIdle.requestIdleCallback(() => {
+        void connectSharedWorkspace();
+      }, { timeout: 220 });
+    } else {
+      timerId = window.setTimeout(() => {
+        void connectSharedWorkspace();
+      }, 60);
+    }
+
     return () => {
       active = false;
+      if (idleId !== null && typeof winWithIdle.cancelIdleCallback === 'function') {
+        winWithIdle.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [workspaceId]);
 
   useEffect(() => {
     if (!cloudReady || !workspaceId) return;
 
-    const unsubMeta = subscribeWorkspaceMeta(
-      workspaceId,
-      (meta) => {
-        if (meta.recentActivity) {
-          setRecentActivity(meta.recentActivity);
-        }
-      },
-      (err) => {
-        const lower = err.message.toLowerCase();
-        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
-          setFatalCloudError(err);
-        }
-      },
-    );
+    let cancelled = false;
+    let unsubMeta: (() => void) | null = null;
+    let unsubSamples: (() => void) | null = null;
 
-    const unsubSamples = subscribeWorkspaceSamples(
-      workspaceId,
-      (cloudItems) => {
-        if (cloudItems.length > 0) {
-          setItems(cloudItems);
-          persistLocal(cloudItems, recentActivityRef.current);
-        }
-      },
-      (err) => {
-        const lower = err.message.toLowerCase();
-        if (lower.includes('quota') || lower.includes('resource-exhausted')) {
-          setFatalCloudError(err);
-        }
-      },
-    );
+    void loadFirestoreSync().then((fsSync) => {
+      if (cancelled) return;
+      unsubMeta = fsSync.subscribeWorkspaceMeta(
+        workspaceId,
+        (meta) => {
+          if (meta.recentActivity) {
+            setRecentActivity(meta.recentActivity);
+          }
+        },
+        (err) => {
+          const lower = err.message.toLowerCase();
+          if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+            setFatalCloudError(err);
+          }
+        },
+      );
+
+      unsubSamples = fsSync.subscribeWorkspaceSamples(
+        workspaceId,
+        (cloudItems) => {
+          if (cloudItems.length > 0) {
+            setItems(cloudItems);
+            persistLocal(cloudItems, recentActivityRef.current);
+          }
+        },
+        (err) => {
+          const lower = err.message.toLowerCase();
+          if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+            setFatalCloudError(err);
+          }
+        },
+      );
+    });
 
     return () => {
-      unsubMeta();
-      unsubSamples();
+      cancelled = true;
+      if (unsubMeta) unsubMeta();
+      if (unsubSamples) unsubSamples();
     };
   }, [cloudReady, workspaceId, persistLocal]);
 
@@ -499,9 +583,10 @@ export default function App() {
   const handlePushLocalToCloud = async () => {
     setSyncBusy(true);
     try {
+      const fsSync = await loadFirestoreSync();
       const seedSource = items.length > 0 ? items : createSeedItems();
-      await ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
-      await batchCreateSamplesInCloud(
+      await fsSync.ensureSharedWorkspace(workspaceId, SHARED_OWNER_ID);
+      await fsSync.batchCreateSamplesInCloud(
         workspaceId,
         SHARED_OWNER_ID,
         seedSource,
@@ -524,7 +609,8 @@ export default function App() {
     const cleaned = sanitizeWorkspaceId(nextWorkspaceId);
     setSyncBusy(true);
     try {
-      await ensureSharedWorkspace(cleaned, SHARED_OWNER_ID);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.ensureSharedWorkspace(cleaned, SHARED_OWNER_ID);
       setWorkspaceId(cleaned);
       try {
         localStorage.setItem(WORKSPACE_KEY, cleaned);
@@ -544,6 +630,65 @@ export default function App() {
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
+  const sampleTypeOptions = useMemo(
+    () => getSampleTypeFilterOptions(items, activeBrand, activeCategoryConfig.id),
+    [items, activeBrand, activeCategoryConfig.id],
+  );
+
+  const activeSampleTypeOption = useMemo(
+    () =>
+      sampleTypeOptions.find((option) => option.key === sampleTypeFilter) ||
+      sampleTypeOptions[0],
+    [sampleTypeOptions, sampleTypeFilter],
+  );
+
+  const seasonOptions = useMemo(
+    () => getSeasonFilterOptions(items, activeBrand, activeCategoryConfig.id),
+    [items, activeBrand, activeCategoryConfig.id],
+  );
+
+  const activeSeasonOption = useMemo(
+    () =>
+      seasonOptions.find((option) => option.key === seasonFilter) ||
+      seasonOptions[0],
+    [seasonOptions, seasonFilter],
+  );
+
+  const hasActiveFilters =
+    sampleTypeFilter !== 'all' ||
+    seasonFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const activeDashboardFilterLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (sampleTypeFilter !== 'all' && activeSampleTypeOption) {
+      parts.push(activeSampleTypeOption.label);
+    }
+    if (seasonFilter !== 'all' && activeSeasonOption) {
+      parts.push(activeSeasonOption.label);
+    }
+    if (statusFilter !== 'all') {
+      const statusLabels: Record<Exclude<StatusFilter, 'all'>, string> = {
+        in_progress: 'In Progress',
+        pending: 'Not Started',
+        completed: 'Completed',
+      };
+      parts.push(statusLabels[statusFilter]);
+    }
+    if (deferredSearchQuery.trim()) {
+      parts.push(`"${deferredSearchQuery.trim()}"`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [
+    sampleTypeFilter,
+    activeSampleTypeOption,
+    seasonFilter,
+    activeSeasonOption,
+    statusFilter,
+    deferredSearchQuery,
+  ]);
+
   const visibleItems = useMemo(
     () =>
       filterSamples(
@@ -552,8 +697,18 @@ export default function App() {
         activeCategoryConfig.id,
         deferredSearchQuery,
         statusFilter,
+        sampleTypeFilter,
+        seasonFilter,
       ),
-    [items, activeBrand, activeCategoryConfig.id, deferredSearchQuery, statusFilter],
+    [
+      items,
+      activeBrand,
+      activeCategoryConfig.id,
+      deferredSearchQuery,
+      statusFilter,
+      sampleTypeFilter,
+      seasonFilter,
+    ],
   );
 
   const groupedSamples = useMemo(
@@ -561,15 +716,56 @@ export default function App() {
     [visibleItems, organizeMode, clockTick],
   );
 
+  const paginatedGroupResult = useMemo(
+    () => paginateSampleGroups(groupedSamples, visibleCardLimit),
+    [groupedSamples, visibleCardLimit],
+  );
+
+  const paginatedCustomItems = useMemo(
+    () => visibleItems.slice(0, visibleCardLimit),
+    [visibleItems, visibleCardLimit],
+  );
+
+  const renderedCardCount =
+    organizeMode === 'custom'
+      ? paginatedCustomItems.length
+      : paginatedGroupResult.renderedCards;
+  const hasMoreCards = renderedCardCount < visibleItems.length;
+
+  const prevSearchRef = useRef(deferredSearchQuery);
+  useEffect(() => {
+    if (prevSearchRef.current !== deferredSearchQuery) {
+      prevSearchRef.current = deferredSearchQuery;
+      setVisibleCardLimit(getInitialCardBudget());
+    }
+  }, [deferredSearchQuery]);
+
+  useEffect(() => {
+    if (!hasMoreCards) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCardLimit((prev) => prev + CARD_PAGE_INCREMENT);
+        }
+      },
+      { rootMargin: '320px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreCards, renderedCardCount]);
+
   const activeStages = useMemo(
     () => getStagesFor(activeBrand, activeCategoryConfig.id),
     [activeBrand, activeCategoryConfig.id],
   );
 
-  const visibleSelectedCount = useMemo(
-    () => visibleItems.filter((item) => selectedIds.has(item.id)).length,
+  const visibleSelectedItems = useMemo(
+    () => visibleItems.filter((item) => selectedIds.has(item.id)),
     [visibleItems, selectedIds],
   );
+  const visibleSelectedCount = visibleSelectedItems.length;
 
   const allVisibleSelected =
     visibleItems.length > 0 && visibleSelectedCount === visibleItems.length;
@@ -591,6 +787,9 @@ export default function App() {
     setActiveCategory(target.category);
     setSearchQuery('');
     setStatusFilter('all');
+    setSampleTypeFilter('all');
+    setSeasonFilter('all');
+    setVisibleCardLimit(Math.max(itemsRef.current.length, 500));
     setExpandedIds((prev) => {
       const next = new Set(prev);
       next.add(target.id);
@@ -616,7 +815,9 @@ export default function App() {
     void registerNotificationServiceWorker();
 
     const intervalId = window.setInterval(() => {
-      setClockTick(Date.now());
+      if (document.visibilityState === 'visible') {
+        setClockTick(Date.now());
+      }
     }, 5 * 60 * 1000);
 
     const handleVisibilityChange = () => {
@@ -731,6 +932,7 @@ export default function App() {
   const handleChangeOrganizeMode = (nextMode: OrganizeMode) => {
     setOrganizeMode(nextMode);
     setCollapsedGroups(new Set());
+    setVisibleCardLimit(getInitialCardBudget());
     try {
       localStorage.setItem(ORGANIZE_MODE_KEY, nextMode);
     } catch {
@@ -764,12 +966,20 @@ export default function App() {
   const handleSelectBrand = (brand: BrandId) => {
     setActiveBrand(brand);
     setActiveCategory(BRANDS[brand].categories[0].id);
+    setSampleTypeFilter('all');
+    setSeasonFilter('all');
     setSelectedIds(new Set());
+    setOutlookSummaryModalOpen(false);
+    setVisibleCardLimit(getInitialCardBudget());
   };
 
   const handleSelectCategory = (category: CategoryId) => {
     setActiveCategory(category);
+    setSampleTypeFilter('all');
+    setSeasonFilter('all');
     setSelectedIds(new Set());
+    setOutlookSummaryModalOpen(false);
+    setVisibleCardLimit(getInitialCardBudget());
   };
 
   const handleConfirmUser = (name: string) => {
@@ -840,12 +1050,13 @@ export default function App() {
     );
 
     runCloudWrite(async () => {
-      await updateSampleProgressInCloud(workspaceId, updatedItem);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -886,7 +1097,8 @@ export default function App() {
     commitState((prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)));
 
     runCloudWrite(async () => {
-      await updateSampleProgressInCloud(workspaceId, updatedItem);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
     });
   };
 
@@ -924,12 +1136,13 @@ export default function App() {
     );
 
     runCloudWrite(async () => {
-      await updateSampleProgressInCloud(workspaceId, updatedItem);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -942,7 +1155,9 @@ export default function App() {
   const handleUploadDhlPdfForSample = async (itemId: string, file: File) => {
     const target = itemsRef.current.find((i) => i.id === itemId);
     if (!target) return;
+    setPdfExtractingItemId(itemId);
     try {
+      const { extractDhlAwbFromPdfFile } = await import('./utils/dhlPdfReader');
       const extracted = await extractDhlAwbFromPdfFile(file);
       const actor = currentUser || 'Team';
       const timestamp = nowLocalInput();
@@ -991,12 +1206,13 @@ export default function App() {
       );
 
       runCloudWrite(async () => {
-        await updateSampleProgressInCloud(workspaceId, updatedItem);
+        const fsSync = await loadFirestoreSync();
+        await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
         if (nextActivity) {
-          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+          await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
         }
         if (nextLog) {
-          await recordActivityLogInCloud(workspaceId, nextLog);
+          await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
         }
       });
 
@@ -1011,6 +1227,8 @@ export default function App() {
         err instanceof Error ? err.message : 'Unable to extract DHL AWB from PDF.',
         'error',
       );
+    } finally {
+      setPdfExtractingItemId((prev) => (prev === itemId ? null : prev));
     }
   };
 
@@ -1060,17 +1278,89 @@ export default function App() {
     );
 
     runCloudWrite(async () => {
-      await bulkUpdateSamplesProgressInCloud(workspaceId, changedItems);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.bulkUpdateSamplesProgressInCloud(workspaceId, changedItems);
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
     setSelectedIds(new Set());
     showToast(`Marked "${stageLabel}" done on ${idsToUpdate.length} samples`, 'success');
+  };
+
+  const handleOpenBulkEdit = () => {
+    if (visibleSelectedItems.length === 0) {
+      showToast('Select at least one sample first to bulk edit.', 'info');
+      return;
+    }
+    setBulkEditModalOpen(true);
+  };
+
+  const handleBulkEditApply = (patch: BulkEditSamplePatch, keepOpen: boolean) => {
+    const targetIds = new Set(visibleSelectedItems.map((i) => i.id));
+    if (targetIds.size === 0) {
+      setBulkEditModalOpen(false);
+      return;
+    }
+
+    const actor = currentUser || 'Team';
+    const timestamp = nowLocalInput();
+    let changedItems: SampleItem[] = [];
+    let appliedFieldLabels: string[] = [];
+
+    const { nextActivity, nextLog } = commitState(
+      (prev) => {
+        const res = applyBulkEditToSamples(prev, targetIds, patch, actor, timestamp);
+        changedItems = res.changedItems;
+        appliedFieldLabels = res.appliedFieldLabels;
+        return res.nextItems;
+      },
+      `${actor} bulk-edited ${visibleSelectedItems.length} samples`,
+      {
+        actionType: 'sample_edit',
+        brand: patch.brand ?? activeBrand,
+        category: patch.category ?? activeCategoryConfig.id,
+        pc9: visibleSelectedItems[0]?.pc9 ?? '',
+      },
+    );
+
+    if (changedItems.length === 0) {
+      showToast('No changes selected to apply.', 'info');
+      return;
+    }
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      await fsSync.bulkUpdateSamplesDetailsInCloud(workspaceId, changedItems);
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    if (patch.brand && (patch.brand !== activeBrand || (patch.category && patch.category !== activeCategoryConfig.id))) {
+      setSampleTypeFilter('all');
+      setSeasonFilter('all');
+      setActiveBrand(patch.brand);
+      if (patch.category) {
+        setActiveCategory(patch.category);
+      }
+    }
+
+    if (!keepOpen) {
+      setBulkEditModalOpen(false);
+    }
+
+    showToast(
+      `Updated ${appliedFieldLabels.join(', ')} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`,
+      'success',
+    );
   };
 
   const handleSaveSample = (payload: NewSamplePayload, editingId?: string) => {
@@ -1108,6 +1398,7 @@ export default function App() {
         fabric: payload.fabric,
         faCode: payload.faCode || extractFaCode(payload.fabric),
         sampleType: payload.sampleType,
+        season: payload.season,
         size: payload.size,
         qty: payload.qty,
         deadline: payload.deadline,
@@ -1130,15 +1421,20 @@ export default function App() {
       );
 
       runCloudWrite(async () => {
-        await updateSampleDetailsInCloud(workspaceId, updatedItem);
+        const fsSync = await loadFirestoreSync();
+        await fsSync.updateSampleDetailsInCloud(workspaceId, updatedItem);
         if (nextActivity) {
-          await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+          await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
         }
         if (nextLog) {
-          await recordActivityLogInCloud(workspaceId, nextLog);
+          await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
         }
       });
 
+      if (payload.brand !== activeBrand || payload.category !== activeCategoryConfig.id) {
+        setSampleTypeFilter('all');
+        setSeasonFilter('all');
+      }
       setActiveBrand(payload.brand);
       setActiveCategory(payload.category);
       setEditingItem(null);
@@ -1163,6 +1459,7 @@ export default function App() {
       fabric: payload.fabric,
       faCode: payload.faCode || extractFaCode(payload.fabric),
       sampleType: payload.sampleType,
+      season: payload.season,
       size: payload.size,
       qty: payload.qty,
       deadline: payload.deadline,
@@ -1186,15 +1483,20 @@ export default function App() {
 
     const sortOrder = Math.max(1, 500000 - Math.floor(Date.now() / 1000) % 400000);
     runCloudWrite(async () => {
-      await createSampleInCloud(workspaceId, SHARED_OWNER_ID, newItem, sortOrder);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.createSampleInCloud(workspaceId, SHARED_OWNER_ID, newItem, sortOrder);
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
+    if (payload.brand !== activeBrand || payload.category !== activeCategoryConfig.id) {
+      setSampleTypeFilter('all');
+      setSeasonFilter('all');
+    }
     setActiveBrand(payload.brand);
     setActiveCategory(payload.category);
     setExpandedIds((prev) => new Set(prev).add(newId));
@@ -1221,12 +1523,13 @@ export default function App() {
     );
 
     runCloudWrite(async () => {
-      await deleteSampleInCloud(workspaceId, id);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.deleteSampleInCloud(workspaceId, id);
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
 
@@ -1280,7 +1583,8 @@ export default function App() {
 
     const startSort = Math.max(1, 400000 - newItems.length * 10);
     runCloudWrite(async () => {
-      await batchCreateSamplesInCloud(
+      const fsSync = await loadFirestoreSync();
+      await fsSync.batchCreateSamplesInCloud(
         workspaceId,
         SHARED_OWNER_ID,
         newItems,
@@ -1288,13 +1592,20 @@ export default function App() {
         false,
       );
       if (nextActivity) {
-        await updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
       }
       if (nextLog) {
-        await recordActivityLogInCloud(workspaceId, nextLog);
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
       }
     });
     if (firstImported) {
+      if (
+        firstImported.brand !== activeBrand ||
+        firstImported.category !== activeCategoryConfig.id
+      ) {
+        setSampleTypeFilter('all');
+        setSeasonFilter('all');
+      }
       setActiveBrand(firstImported.brand);
       setActiveCategory(firstImported.category);
     }
@@ -1305,15 +1616,39 @@ export default function App() {
 
   const handleExportView = async () => {
     try {
+      const filterLabel = [
+        sampleTypeFilter !== 'all' ? activeSampleTypeOption?.label : '',
+        seasonFilter !== 'all' ? activeSeasonOption?.label : '',
+        statusFilter !== 'all' ? statusFilter : '',
+        searchQuery.trim() ? 'search' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
       const exportedCount = await exportCategoryToExcel(
         items,
         activeBrand,
         activeCategoryConfig.id,
+        {
+          filteredItems: visibleItems,
+          organizeMode,
+          filterLabel,
+        },
       );
       if (exportedCount === 0) {
-        showToast('No samples in this category to export.', 'info');
+        showToast(
+          hasActiveFilters
+            ? 'No matching samples to export for the current filter.'
+            : 'No samples in this category to export.',
+          'info',
+        );
       } else {
-        showToast(`Exported ${exportedCount} samples to Excel`, 'success');
+        showToast(
+          filterLabel
+            ? `Exported ${exportedCount} filtered samples (${filterLabel}) to Excel`
+            : `Exported ${exportedCount} samples to Excel`,
+          'success',
+        );
       }
     } catch (err) {
       showToast(
@@ -1384,11 +1719,62 @@ export default function App() {
       handleChangeOrganizeMode('custom');
     }
     runCloudWrite(async () => {
-      await updateSamplesSortOrderInCloud(workspaceId, nextItems);
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSamplesSortOrderInCloud(workspaceId, nextItems);
     });
     setDraggedId(null);
     setDragOverId(null);
     showToast('Sample order updated', 'info');
+  };
+
+  const handleOutlookSummaryPushed = (
+    recipients: string[],
+    mode: OutlookLaunchMode,
+    todayUpdatedCount: number,
+  ) => {
+    const actor = currentUser || 'Team';
+    const recipientSummary =
+      recipients.length <= 2
+        ? recipients.join(', ')
+        : `${recipients[0]} +${recipients.length - 1} more`;
+    const modeLabel =
+      mode === 'eml_draft'
+        ? 'Outlook draft (.eml)'
+        : mode === 'outlook_web'
+          ? 'Outlook Web'
+          : 'Outlook';
+    const rawActivity = `${actor} prepared ${modeLabel} daily summary (${todayUpdatedCount} updated today) for ${recipientSummary}`;
+    const activityText =
+      rawActivity.length > 235 ? `${rawActivity.slice(0, 232)}...` : rawActivity;
+
+    const { nextActivity, nextLog } = commitState(
+      (prev) => prev,
+      activityText,
+      {
+        actionType: 'other',
+        brand: activeBrand,
+        category: activeCategoryConfig.id,
+        pc9: '',
+      },
+    );
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    setOutlookSummaryModalOpen(false);
+    showToast(
+      mode === 'eml_draft'
+        ? `Downloaded Outlook summary draft for ${recipients.length} recipient${recipients.length === 1 ? '' : 's'}`
+        : `Opened Outlook daily summary for ${recipients.length} recipient${recipients.length === 1 ? '' : 's'} (full summary copied)`,
+      'success',
+    );
   };
 
   const handleJumpToDeadlineGroup = (groupKey: string) => {
@@ -1397,6 +1783,9 @@ export default function App() {
     }
     setSearchQuery('');
     setStatusFilter('all');
+    setSampleTypeFilter('all');
+    setSeasonFilter('all');
+    setVisibleCardLimit(Math.max(itemsRef.current.length, 500));
     setCollapsedGroups((prev) => {
       if (!prev.has(groupKey)) return prev;
       const next = new Set(prev);
@@ -1443,11 +1832,10 @@ export default function App() {
       latestHandlersRef.current.handleSaveAwb(itemId, awbValue),
     [],
   );
-  const stableUploadDhlPdf = useCallback(
-    (itemId: string, file: File) =>
-      latestHandlersRef.current.handleUploadDhlPdfForSample(itemId, file),
-    [],
-  );
+  const handleRequestUploadDhlPdf = useCallback((itemId: string) => {
+    pendingPdfItemIdRef.current = itemId;
+    sharedPdfInputRef.current?.click();
+  }, []);
   const stableDropOnItem = useCallback(
     (targetId: string) => latestHandlersRef.current.handleDropOnItem(targetId),
     [],
@@ -1459,6 +1847,7 @@ export default function App() {
 
   const showGllDashboard =
     activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms';
+  const showOutlookSummaryOption = isOutlookSummaryCategory(activeCategoryConfig.id);
 
   return (
     <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-50 pb-44 md:pb-24">
@@ -1544,17 +1933,31 @@ export default function App() {
               </div>
             }
           >
-            <GllSummaryDashboard items={items} />
+            <GllSummaryDashboard
+              items={visibleItems}
+              filterLabel={activeDashboardFilterLabel}
+            />
           </Suspense>
         ) : (
-          <GeneralSamplingDashboard
-            items={items}
-            brand={activeBrand}
-            category={activeCategoryConfig.id}
-            categoryName={activeCategoryConfig.name}
-            nowMs={clockTick}
-            onJumpToDeadlineGroup={stableJumpToDeadlineGroup}
-          />
+          <Suspense
+            fallback={
+              <div className="liquid-surface rounded-2xl p-4 text-xs text-slate-500 dark:text-slate-400">
+                Loading summary dashboard...
+              </div>
+            }
+          >
+            <GeneralSamplingDashboard
+              items={activeCategoryConfig.id === 'cs_sms' ? visibleItems : items}
+              brand={activeBrand}
+              category={activeCategoryConfig.id}
+              categoryName={activeCategoryConfig.name}
+              nowMs={clockTick}
+              filterLabel={
+                activeCategoryConfig.id === 'cs_sms' ? activeDashboardFilterLabel : null
+              }
+              onJumpToDeadlineGroup={stableJumpToDeadlineGroup}
+            />
+          </Suspense>
         )}
 
         <RecentActivitySection
@@ -1570,109 +1973,267 @@ export default function App() {
 
         <section
           aria-label="Filter and sample actions"
-          className="liquid-surface rounded-2xl p-3 sm:p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3"
+          data-testid="filter-actions-section"
+          className="liquid-surface rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 space-y-2.5 text-xs"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
-            <div className="relative flex-1 sm:max-w-md">
-              <Search
-                className="w-4 h-4 text-slate-400 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <SlidersHorizontal
+                className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0"
                 aria-hidden="true"
               />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search PC9, PC5, color, FA code, AWB..."
-                aria-label="Search samples"
-                className="w-full rounded-full border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-slate-900/55 pl-9 pr-3.5 py-2.5 sm:py-2 text-sm sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
-              />
+              <h2 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
+                Filters &amp; Actions
+              </h2>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {visibleItems.length} shown
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('all');
+                    setSampleTypeFilter('all');
+                    setSeasonFilter('all');
+                  }}
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
-
-            <div className="grid grid-cols-[1fr_1fr_auto] sm:flex sm:flex-wrap items-center gap-2">
-              <label htmlFor="organize-mode" className="sr-only">
-                Organize samples by
-              </label>
-              <select
-                id="organize-mode"
-                value={organizeMode}
-                onChange={(e) => handleChangeOrganizeMode(e.target.value as OrganizeMode)}
-                className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                <option value="date">Date-Wise (Deadline)</option>
-                <option value="today_activity">Today’s Activity</option>
-                <option value="pc5">Group by PC5</option>
-                <option value="sample_type">Group by Sample Type</option>
-                <option value="merchandiser">Group by Merchandiser</option>
-                <option value="custom">Custom Order (Drag)</option>
-              </select>
-
-              <label htmlFor="status-filter" className="sr-only">
-                Filter by completion status
-              </label>
-              <select
-                id="status-filter"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-                className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                <option value="all">All Statuses</option>
-                <option value="in_progress">In Progress</option>
-                <option value="pending">Not Started</option>
-                <option value="completed">Completed</option>
-              </select>
-
-              <label className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap select-none">
-                <input
-                  type="checkbox"
-                  checked={allVisibleSelected}
-                  onChange={handleToggleSelectAll}
-                  aria-label="Select all visible samples"
-                  className="w-4 h-4 sm:w-3.5 sm:h-3.5 rounded border-slate-300 dark:border-slate-600 accent-slate-900 dark:accent-white cursor-pointer"
-                />
-                <span>All</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleExportView()}
-              className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
-              <span>Export</span>
-            </button>
 
             <button
               type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm whitespace-nowrap cursor-pointer"
+              onClick={() => {
+                setFilterPanelCollapsed((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem(FILTER_PANEL_COLLAPSED_KEY, String(next));
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  return next;
+                });
+              }}
+              data-testid="toggle-filter-section-btn"
+              aria-expanded={!filterPanelCollapsed}
+              aria-controls="filter-actions-body"
+              className="liquid-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Add Sample</span>
+              <span>{filterPanelCollapsed ? 'Show' : 'Hide'}</span>
+              {filterPanelCollapsed ? (
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
             </button>
           </div>
+
+          {!filterPanelCollapsed && (
+            <div
+              id="filter-actions-body"
+              className="pt-2.5 border-t border-slate-900/5 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
+                <div className="relative flex-1 sm:min-w-[200px] sm:max-w-sm">
+                  <Search
+                    className="w-4 h-4 text-slate-400 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search PC9, PC5, color, FA code, AWB..."
+                    aria-label="Search samples"
+                    className="w-full rounded-full border border-slate-900/10 dark:border-white/15 bg-white/70 dark:bg-slate-900/55 pl-9 pr-3.5 py-2.5 sm:py-2 text-sm sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 transition-colors"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                  <label htmlFor="organize-mode" className="sr-only">
+                    Organize samples by
+                  </label>
+                  <select
+                    id="organize-mode"
+                    value={organizeMode}
+                    onChange={(e) => handleChangeOrganizeMode(e.target.value as OrganizeMode)}
+                    className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <option value="date">Date-Wise (Deadline)</option>
+                    <option value="today_activity">Today’s Activity</option>
+                    <option value="pc5">Group by PC5</option>
+                    <option value="sample_type">Group by Sample Type</option>
+                    <option value="merchandiser">Group by Merchandiser</option>
+                    <option value="custom">Custom Order (Drag)</option>
+                  </select>
+
+                  <label htmlFor="status-filter" className="sr-only">
+                    Filter by completion status
+                  </label>
+                  <select
+                    id="status-filter"
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value as StatusFilter);
+                      setVisibleCardLimit(getInitialCardBudget());
+                    }}
+                    className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="pending">Not Started</option>
+                    <option value="completed">Completed</option>
+                  </select>
+
+                  <label htmlFor="sample-type-filter" className="sr-only">
+                    Filter by sample type
+                  </label>
+                  <select
+                    id="sample-type-filter"
+                    data-testid="sample-type-filter"
+                    value={sampleTypeFilter}
+                    onChange={(e) => {
+                      setSampleTypeFilter(e.target.value);
+                      setVisibleCardLimit(getInitialCardBudget());
+                    }}
+                    aria-label="Filter by sample type"
+                    className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    {sampleTypeOptions.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label} ({option.count})
+                      </option>
+                    ))}
+                  </select>
+
+                  <label htmlFor="season-filter" className="sr-only">
+                    Filter by sampling season
+                  </label>
+                  <select
+                    id="season-filter"
+                    data-testid="season-filter"
+                    value={seasonFilter}
+                    onChange={(e) => {
+                      setSeasonFilter(e.target.value);
+                      setVisibleCardLimit(getInitialCardBudget());
+                    }}
+                    aria-label="Filter by sampling season"
+                    className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    {seasonOptions.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label} ({option.count})
+                      </option>
+                    ))}
+                  </select>
+
+                  <label className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap select-none">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={handleToggleSelectAll}
+                      aria-label="Select all visible samples"
+                      className="w-4 h-4 sm:w-3.5 sm:h-3.5 rounded border-slate-300 dark:border-slate-600 accent-slate-900 dark:accent-white cursor-pointer"
+                    />
+                    <span>All</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+                {showOutlookSummaryOption && (
+                  <button
+                    type="button"
+                    onClick={() => setOutlookSummaryModalOpen(true)}
+                    data-testid="outlook-summary-btn"
+                    title="Push today's production summary to Outlook"
+                    className="liquid-btn col-span-2 sm:col-span-1 min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold border border-sky-600/30 dark:border-sky-400/30 bg-sky-50/90 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 hover:bg-sky-100/95 dark:hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Outlook Summary</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleExportView()}
+                  data-testid="export-excel-btn"
+                  title={
+                    hasActiveFilters
+                      ? `Export ${visibleItems.length} filtered sample${visibleItems.length === 1 ? '' : 's'} to Excel`
+                      : `Export ${visibleItems.length} category sample${visibleItems.length === 1 ? '' : 's'} to Excel`
+                  }
+                  aria-label={
+                    hasActiveFilters
+                      ? `Export ${visibleItems.length} filtered samples to Excel`
+                      : 'Export category samples to Excel'
+                  }
+                  className={`liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold border whitespace-nowrap cursor-pointer ${
+                    hasActiveFilters
+                      ? 'border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/85 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/25'
+                      : 'border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {hasActiveFilters ? `Export (${visibleItems.length})` : 'Export'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(true)}
+                  className="liquid-btn min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Add Sample</span>
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         <section aria-label="Sample tracking list" className="space-y-3">
+          <input
+            ref={sharedPdfInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            aria-label="Upload DHL shipping receipt PDF"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              const targetId = pendingPdfItemIdRef.current;
+              e.target.value = '';
+              pendingPdfItemIdRef.current = null;
+              if (file && targetId) {
+                void latestHandlersRef.current.handleUploadDhlPdfForSample(targetId, file);
+              }
+            }}
+          />
+
           {visibleItems.length === 0 ? (
             <div className="liquid-surface rounded-2xl p-10 text-center">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">
                 No samples found in {brandConfig.name} — {activeCategoryConfig.name}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {searchQuery || statusFilter !== 'all'
-                  ? 'Try clearing your search query or switching the status filter.'
+                {hasActiveFilters
+                  ? 'Try clearing your search, sample type, or status filters.'
                   : 'Upload a sample requisition Excel sheet or add a sample manually to begin tracking.'}
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                {searchQuery || statusFilter !== 'all' ? (
+                {hasActiveFilters ? (
                   <button
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setStatusFilter('all');
+                      setSampleTypeFilter('all');
+                      setSeasonFilter('all');
+                      setVisibleCardLimit(getInitialCardBudget());
                     }}
                     className="liquid-btn px-4 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer"
                   >
@@ -1701,7 +2262,7 @@ export default function App() {
               </div>
             </div>
           ) : organizeMode === 'custom' ? (
-            visibleItems.map((item) => (
+            paginatedCustomItems.map((item) => (
               <SampleCard
                 key={item.id}
                 item={item}
@@ -1714,7 +2275,8 @@ export default function App() {
                 onToggleStage={stableToggleStage}
                 onUpdateStageDate={stableUpdateStageDate}
                 onSaveAwb={stableSaveAwb}
-                onUploadDhlPdf={stableUploadDhlPdf}
+                onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
+                isPdfExtracting={pdfExtractingItemId === item.id}
                 onEditItem={handleEditCardItem}
                 onDeleteItem={handleRequestDeleteItem}
                 onDragStart={handleDragStartCard}
@@ -1725,7 +2287,7 @@ export default function App() {
             ))
           ) : (
             <div className="space-y-4">
-              {groupedSamples.map((group) => {
+              {paginatedGroupResult.groups.map((group) => {
                 const selectedInGroup = group.items.filter((i) => selectedIds.has(i.id)).length;
                 const allInGroupSelected =
                   group.items.length > 0 && selectedInGroup === group.items.length;
@@ -1755,7 +2317,8 @@ export default function App() {
                         onToggleStage={stableToggleStage}
                         onUpdateStageDate={stableUpdateStageDate}
                         onSaveAwb={stableSaveAwb}
-                        onUploadDhlPdf={stableUploadDhlPdf}
+                        onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
+                        isPdfExtracting={pdfExtractingItemId === item.id}
                         onEditItem={handleEditCardItem}
                         onDeleteItem={handleRequestDeleteItem}
                         onDragStart={handleDragStartCard}
@@ -1769,6 +2332,38 @@ export default function App() {
               })}
             </div>
           )}
+
+          {hasMoreCards && (
+            <div
+              ref={loadMoreSentinelRef}
+              data-testid="sample-pagination-bar"
+              className="liquid-surface rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <span className="text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                Showing {renderedCardCount} of {visibleItems.length} samples
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="load-more-samples-btn"
+                  onClick={() =>
+                    setVisibleCardLimit((prev) => prev + CARD_PAGE_INCREMENT)
+                  }
+                  className="liquid-btn px-3.5 py-1.5 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer"
+                >
+                  Load {Math.min(CARD_PAGE_INCREMENT, visibleItems.length - renderedCardCount)} More
+                </button>
+                <button
+                  type="button"
+                  data-testid="show-all-samples-btn"
+                  onClick={() => setVisibleCardLimit(visibleItems.length)}
+                  className="liquid-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white cursor-pointer"
+                >
+                  Show All ({visibleItems.length})
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </main>
 
@@ -1776,8 +2371,36 @@ export default function App() {
         selectedCount={visibleSelectedCount}
         stages={activeStages}
         onApplyStage={handleBulkApplyStage}
+        onOpenBulkEdit={handleOpenBulkEdit}
         onClearSelection={() => setSelectedIds(new Set())}
       />
+
+      {bulkEditModalOpen && (
+        <Suspense fallback={null}>
+          <BulkEditModal
+            isOpen={bulkEditModalOpen}
+            selectedItems={visibleSelectedItems}
+            onClose={() => setBulkEditModalOpen(false)}
+            onApply={handleBulkEditApply}
+          />
+        </Suspense>
+      )}
+
+      {outlookSummaryModalOpen && showOutlookSummaryOption && (
+        <Suspense fallback={null}>
+          <OutlookSummaryModal
+            isOpen={outlookSummaryModalOpen}
+            items={visibleItems}
+            brand={activeBrand}
+            category={activeCategoryConfig.id}
+            categoryName={activeCategoryConfig.name}
+            filterLabel={activeDashboardFilterLabel}
+            nowMs={clockTick}
+            onClose={() => setOutlookSummaryModalOpen(false)}
+            onSummaryPushed={handleOutlookSummaryPushed}
+          />
+        </Suspense>
+      )}
 
       <NameGateModal
         isOpen={nameModalOpen}

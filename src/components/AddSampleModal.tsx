@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileUp, Loader2, X } from 'lucide-react';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
-import { BRANDS, BRAND_ORDER, extractFaCode } from '../utils/samplingDomain';
+import {
+  BRANDS,
+  BRAND_ORDER,
+  DEFAULT_SEASON_PRESETS,
+  extractFaCode,
+  normalizeSeasonLabel,
+} from '../utils/samplingDomain';
 import { extractDhlAwbFromPdfFile } from '../utils/dhlPdfReader';
 
 export interface NewSamplePayload {
@@ -14,6 +20,7 @@ export interface NewSamplePayload {
   fabric: string;
   faCode: string;
   sampleType: string;
+  season: string;
   size: string;
   qty: number;
   deadline: string;
@@ -52,6 +59,7 @@ export function AddSampleModal({
   const [fabric, setFabric] = useState('');
   const [faCode, setFaCode] = useState('');
   const [sampleType, setSampleType] = useState('Development Sample');
+  const [season, setSeason] = useState('');
   const [size, setSize] = useState('32X32');
   const [qty, setQty] = useState('4');
   const [deadline, setDeadline] = useState('');
@@ -74,6 +82,7 @@ export function AddSampleModal({
       setFabric(editingItem.fabric || '');
       setFaCode(editingItem.faCode || '');
       setSampleType(editingItem.sampleType || 'Development Sample');
+      setSeason(editingItem.season || '');
       setSize(editingItem.size || '32X32');
       setQty(String(editingItem.qty || 1));
       setDeadline(editingItem.deadline || '');
@@ -91,6 +100,7 @@ export function AddSampleModal({
       setFabric('');
       setFaCode('');
       setSampleType('Development Sample');
+      setSeason('');
       setSize('32X32');
       setQty('4');
       setDeadline('');
@@ -163,6 +173,7 @@ export function AddSampleModal({
         fabric: cleanFabric,
         faCode: cleanFa || 'N/A',
         sampleType: sampleType.trim() || 'Development Sample',
+        season: normalizeSeasonLabel(season),
         size: size.trim() || '32X32',
         qty: parsedQty,
         deadline: deadline.trim() || 'TBD',
@@ -387,7 +398,7 @@ export function AddSampleModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label htmlFor="add-sample-type" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
                 Sample Type
@@ -400,6 +411,26 @@ export function AddSampleModal({
                 placeholder="Sealer / GLL / Proto"
                 className={INPUT_CLS}
               />
+            </div>
+
+            <div>
+              <label htmlFor="add-season" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                Season
+              </label>
+              <input
+                id="add-season"
+                type="text"
+                list="season-preset-options"
+                value={season}
+                onChange={(e) => setSeason(e.target.value)}
+                placeholder="H126 / H127"
+                className={`${INPUT_CLS} font-mono`}
+              />
+              <datalist id="season-preset-options">
+                {DEFAULT_SEASON_PRESETS.map((preset) => (
+                  <option key={preset} value={preset} />
+                ))}
+              </datalist>
             </div>
 
             <div>

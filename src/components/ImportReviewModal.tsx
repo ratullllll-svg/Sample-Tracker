@@ -11,8 +11,10 @@ import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import {
   BRANDS,
   BRAND_ORDER,
+  DEFAULT_SEASON_PRESETS,
   extractFaCode,
   isDuplicateSample,
+  normalizeSeasonLabel,
   parseQtyValue,
   type ReviewDraftItem,
 } from '../utils/samplingDomain';
@@ -42,6 +44,7 @@ export function ImportReviewModal({
   const [bulkCategory, setBulkCategory] = useState<CategoryId>('general');
   const [bulkDeadline, setBulkDeadline] = useState('');
   const [bulkMerch, setBulkMerch] = useState('');
+  const [bulkSeason, setBulkSeason] = useState('');
 
   useEffect(() => {
     if (reviewData) {
@@ -57,8 +60,10 @@ export function ImportReviewModal({
       }
       setBulkDeadline(reviewData.detectedDate || '');
       setBulkMerch(reviewData.detectedMerchandiser || currentUser || '');
+      setBulkSeason(reviewData.detectedSeason || first?.season || '');
     } else {
       setDrafts([]);
+      setBulkSeason('');
     }
   }, [reviewData, currentUser]);
 
@@ -136,6 +141,7 @@ export function ImportReviewModal({
       fabric: '',
       faCode: '',
       sampleType: 'Development Sample',
+      season: normalizeSeasonLabel(bulkSeason),
       size: '32X32',
       qty: 1,
       deadline: bulkDeadline || 'TBD',
@@ -183,7 +189,8 @@ export function ImportReviewModal({
   const handleApplyBulkDetails = () => {
     const trimmedDeadline = bulkDeadline.trim();
     const trimmedMerch = bulkMerch.trim();
-    if (!trimmedDeadline && !trimmedMerch) return;
+    const cleanSeason = normalizeSeasonLabel(bulkSeason);
+    if (!trimmedDeadline && !trimmedMerch && !cleanSeason) return;
     setDrafts((prev) =>
       prev.map((row) =>
         row.selected
@@ -191,8 +198,20 @@ export function ImportReviewModal({
               ...row,
               deadline: trimmedDeadline || row.deadline,
               merchandiser: trimmedMerch || row.merchandiser,
+              season: cleanSeason || row.season,
             }
           : row,
+      ),
+    );
+  };
+
+  const handleApplySeasonChoice = (rawSeason: string) => {
+    const cleanSeason = normalizeSeasonLabel(rawSeason);
+    setBulkSeason(cleanSeason);
+    if (!cleanSeason) return;
+    setDrafts((prev) =>
+      prev.map((row) =>
+        row.selected ? { ...row, season: cleanSeason } : row,
       ),
     );
   };
@@ -240,7 +259,72 @@ export function ImportReviewModal({
           </button>
         </div>
 
-        <div className="px-5 py-3 border-b border-slate-900/8 dark:border-white/10 bg-white/40 dark:bg-white/[0.03] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-b border-slate-900/8 dark:border-white/10 bg-white/40 dark:bg-white/[0.03] space-y-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-900/10 dark:border-white/12 bg-white/65 dark:bg-white/[0.04] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Sampling Season
+              </span>
+              <span
+                data-testid="import-season-prompt-status"
+                className="text-[11px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                {reviewData.detectedSeason
+                  ? `Detected ${reviewData.detectedSeason} from requisition file (adjust if needed)`
+                  : 'Which sampling season is this upload?'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={
+                  DEFAULT_SEASON_PRESETS.includes(
+                    normalizeSeasonLabel(bulkSeason) as (typeof DEFAULT_SEASON_PRESETS)[number],
+                  )
+                    ? normalizeSeasonLabel(bulkSeason)
+                    : ''
+                }
+                onChange={(e) => handleApplySeasonChoice(e.target.value)}
+                data-testid="import-season-select"
+                aria-label="Select sampling season for this upload"
+                className="rounded-full border border-slate-900/12 dark:border-white/15 bg-white/85 dark:bg-slate-900/70 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <option value="">Choose preset (H126–H227)...</option>
+                {DEFAULT_SEASON_PRESETS.map((season) => (
+                  <option key={season} value={season}>
+                    {season}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="text"
+                list="import-season-presets"
+                value={bulkSeason}
+                onChange={(e) => setBulkSeason(e.target.value)}
+                placeholder="Or custom season (e.g. H127)"
+                data-testid="import-season-input"
+                aria-label="Custom sampling season for this upload"
+                className="w-40 rounded-full border border-slate-900/12 dark:border-white/15 bg-white/85 dark:bg-slate-900/70 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              />
+              <datalist id="import-season-presets">
+                {DEFAULT_SEASON_PRESETS.map((season) => (
+                  <option key={season} value={season} />
+                ))}
+              </datalist>
+
+              <button
+                type="button"
+                onClick={() => handleApplySeasonChoice(bulkSeason)}
+                data-testid="apply-import-season-btn"
+                className="liquid-btn px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-900/12 dark:border-white/15 bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white cursor-pointer"
+              >
+                Apply Season
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <label className="liquid-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/80 dark:bg-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
               <input
@@ -345,6 +429,7 @@ export function ImportReviewModal({
             >
               Apply Info
             </button>
+          </div>
           </div>
         </div>
 
@@ -518,6 +603,21 @@ export function ImportReviewModal({
                         </div>
                         <div>
                           <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                            Season
+                          </span>
+                          <input
+                            type="text"
+                            list="import-season-presets"
+                            value={row.season}
+                            onChange={(e) =>
+                              updateDraft(row.draftId, { season: e.target.value })
+                            }
+                            placeholder="H127"
+                            className={`${CELL_INPUT} py-2 text-sm font-mono`}
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
                             Deadline
                           </span>
                           <input
@@ -559,7 +659,7 @@ export function ImportReviewModal({
               </div>
 
               <div className="hidden md:block">
-                <table className="w-full min-w-[1480px] border-separate border-spacing-y-2 text-left">
+                <table className="w-full min-w-[1560px] border-separate border-spacing-y-2 text-left">
               <thead>
                 <tr className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   <th className="px-2 py-1 min-w-[74px]">Use</th>
@@ -571,6 +671,7 @@ export function ImportReviewModal({
                   <th className="px-1.5 py-1 min-w-[168px]">Fabric / Mill</th>
                   <th className="px-1.5 py-1 min-w-[108px]">FA Code</th>
                   <th className="px-1.5 py-1 min-w-[136px]">Sample Type</th>
+                  <th className="px-1.5 py-1 min-w-[84px]">Season</th>
                   <th className="px-1.5 py-1 min-w-[82px]">Gender</th>
                   <th className="px-1.5 py-1 min-w-[88px]">Size</th>
                   <th className="px-1.5 py-1 min-w-[66px]">Qty</th>
@@ -741,6 +842,20 @@ export function ImportReviewModal({
                           }
                           aria-label={`Sample type for row ${row.sourceRowNumber}`}
                           className={CELL_INPUT}
+                        />
+                      </td>
+
+                      <td className="px-1.5 py-2 align-middle">
+                        <input
+                          type="text"
+                          list="import-season-presets"
+                          value={row.season}
+                          onChange={(e) =>
+                            updateDraft(row.draftId, { season: e.target.value })
+                          }
+                          placeholder="H127"
+                          aria-label={`Season for row ${row.sourceRowNumber}`}
+                          className={`${CELL_INPUT} font-mono`}
                         />
                       </td>
 

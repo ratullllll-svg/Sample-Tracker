@@ -1,27 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyBulkEditToSamples,
   buildSampleItemsFromDrafts,
   computeGllDashboardStats,
   computeGllSummaryMetrics,
   createSeedItems,
   detectBrandAndCategory,
   extractFaCode,
+  extractSeasonCode,
   filterSamples,
   formatCanonicalDateLabel,
   getItemProgress,
+  getInitialVisibleCardLimit,
   getNextStage,
+  getSampleTypeFilterOptions,
+  getSeasonFilterOptions,
   getStagesFor,
   groupAndOrganizeSamples,
   isDuplicateSample,
+  matchesSampleTypeFilter,
   mergeStagesForCategory,
   normalizeExcelDate,
+  normalizeSeasonLabel,
+  paginateSampleGroups,
   parseFlexibleDateTimestamp,
   parseQtyValue,
   parseRequisitionRows,
   reorderSampleItems,
+  resolveSampleSeason,
+  sanitizeWorkspaceId,
+  shouldDefaultCollapseDashboard,
   sortDraftsDateWise,
 } from './samplingDomain';
+import { buildExportFileName, buildExportRows } from './excelService';
+import { computeGeneralDashboardStats } from './generalDashboardMetrics';
 
 test('getStagesFor returns 17 stages for Levi’s GLL/LF/MS (starting with Trim Card & Sample & Pattern), 15 for Levi’s Proto, and 13 elsewhere', () => {
   const gllStages = getStagesFor('levis', 'gll_lf_ms');
@@ -285,6 +298,7 @@ test('buildSampleItemsFromDrafts converts edited selected drafts and skips unsel
       fabric: 'ARTISTIC MILLINERS',
       faCode: 'FA991122',
       sampleType: 'GLL Sample',
+      season: 'H127',
       size: '32X32',
       qty: 9,
       deadline: '28-Apr-26',
@@ -306,6 +320,7 @@ test('buildSampleItemsFromDrafts converts edited selected drafts and skips unsel
       fabric: '',
       faCode: 'N/A',
       sampleType: 'Sealer',
+      season: 'H226',
       size: '32X32',
       qty: 2,
       deadline: 'TBD',
@@ -496,6 +511,7 @@ test('sortDraftsDateWise orders extracted Excel drafts earliest deadline first w
     fabric: 'MILL',
     faCode: 'FA1',
     sampleType: 'MS Sample',
+    season: 'H127',
     size: 'S',
     qty: 1,
     merchandiser: 'Ratul',
@@ -512,5 +528,336 @@ test('sortDraftsDateWise orders extracted Excel drafts earliest deadline first w
   );
 });
 
+test('getSampleTypeFilterOptions provides category-specific presets, accurate counts, and unmatched extras', () => {
+  const baseSeeds = createSeedItems();
+  const sampleTemplate = baseSeeds[0];
 
+  const customItems = [
+    ...baseSeeds,
+    { ...sampleTemplate, id: 'gen-merch', pc9: '0084U-M1', brand: 'levis' as const, category: 'general' as const, sampleType: 'Merchant Sample' },
+    { ...sampleTemplate, id: 'gen-test', pc9: '0084U-T1', brand: 'levis' as const, category: 'general' as const, sampleType: 'Test Sample' },
+    { ...sampleTemplate, id: 'gen-seal', pc9: '0084U-S1', brand: 'levis' as const, category: 'general' as const, sampleType: 'Sealer Sample' },
+    { ...sampleTemplate, id: 'gen-fit', pc9: '0084U-F1', brand: 'levis' as const, category: 'general' as const, sampleType: 'Fit Sample' },
+    { ...sampleTemplate, id: 'gen-ft', pc9: '0084U-FT', brand: 'levis' as const, category: 'general' as const, sampleType: 'FT/FDU Sample' },
+    { ...sampleTemplate, id: 'pro-1st', pc9: 'A8492-1ST', brand: 'levis' as const, category: 'proto' as const, sampleType: '1st Proto' },
+    { ...sampleTemplate, id: 'pro-first', pc9: 'A8492-FIRST', brand: 'levis' as const, category: 'proto' as const, sampleType: 'First Proto' },
+    { ...sampleTemplate, id: 'pro-porto', pc9: 'A8492-PORTO', brand: 'levis' as const, category: 'proto' as const, sampleType: 'Onsite Porto' },
+  ];
 
+  const generalOptions = getSampleTypeFilterOptions(customItems, 'levis', 'general');
+  assert.deepEqual(
+    generalOptions.map((o) => [o.key, o.count]),
+    [
+      ['all', 10],
+      ['merchant', 1],
+      ['test', 1],
+      ['sealer', 1],
+      ['fit', 1],
+      ['development', 5],
+      ['exact:ft/fdu sample', 1],
+    ],
+  );
+
+  const protoOptions = getSampleTypeFilterOptions(customItems, 'levis', 'proto');
+  assert.deepEqual(
+    protoOptions.map((o) => [o.key, o.count]),
+    [
+      ['all', 4],
+      ['onsite_proto', 2],
+      ['first_proto', 2],
+    ],
+  );
+
+  const gllOptions = getSampleTypeFilterOptions(customItems, 'levis', 'gll_lf_ms');
+  assert.deepEqual(
+    gllOptions.map((o) => [o.key, o.count]),
+    [
+      ['all', 4],
+      ['gll', 2],
+      ['lf', 1],
+      ['ms', 1],
+    ],
+  );
+
+  assert.equal(matchesSampleTypeFilter('H127 Dev Sample', 'general', 'development'), true);
+  assert.equal(matchesSampleTypeFilter('Onsite Porto', 'proto', 'onsite_proto'), true);
+  assert.equal(matchesSampleTypeFilter('First Proto', 'proto', 'first_proto'), true);
+  assert.equal(matchesSampleTypeFilter('GLL / LF Sample', 'gll_lf_ms', 'gll'), true);
+  assert.equal(matchesSampleTypeFilter('GLL / LF Sample', 'gll_lf_ms', 'lf'), true);
+});
+
+test('filterSamples & Excel export respect active sample type filters and filenames', () => {
+  const seeds = createSeedItems();
+  const gllOnly = filterSamples(seeds, 'levis', 'gll_lf_ms', '', 'all', 'gll');
+  assert.deepEqual(
+    gllOnly.map((i) => i.pc9),
+    ['00501-3420', '18881-0195'],
+  );
+
+  const lfOnly = filterSamples(seeds, 'levis', 'gll_lf_ms', '', 'all', 'lf');
+  assert.deepEqual(
+    lfOnly.map((i) => i.pc9),
+    ['00505-2811'],
+  );
+
+  const msCompleted = filterSamples(seeds, 'levis', 'gll_lf_ms', '', 'completed', 'ms');
+  assert.equal(msCompleted.length, 0);
+
+  const exportRows = buildExportRows(seeds, 'levis', 'gll_lf_ms', {
+    filteredItems: gllOnly,
+    organizeMode: 'date',
+    filterLabel: 'GLL',
+  });
+  assert.equal(exportRows.length, 2);
+  assert.ok(exportRows.every((r) => String(r['Sample Type']).includes('GLL')));
+
+  assert.equal(
+    buildExportFileName('levis', 'general', 'Sealer Sample'),
+    'Dekko_Isho_levis_general_sealer_sample_Tracker.xlsx',
+  );
+  assert.equal(
+    buildExportFileName('levis', 'gll_lf_ms'),
+    'Dekko_Isho_levis_gll_lf_ms_Tracker.xlsx',
+  );
+});
+
+test('GLL/LF/MS and CS/SMS dashboard summary, KPIs, and stage breakdown recompute cleanly for filtered samples', () => {
+  const seeds = createSeedItems();
+  const allGllStats = computeGllDashboardStats(seeds);
+  assert.equal(allGllStats.totalPc9, 4);
+
+  const gllOnlyItems = filterSamples(seeds, 'levis', 'gll_lf_ms', '', 'all', 'gll');
+  const gllOnlyStats = computeGllDashboardStats(gllOnlyItems);
+  assert.equal(gllOnlyStats.totalPc9, 2);
+  assert.equal(
+    gllOnlyStats.stageMetrics.find((m) => m.id === 'trim_card')?.val,
+    gllOnlyItems.filter((i) => i.stages?.trim_card?.checked).length,
+  );
+  assert.equal(gllOnlyStats.axisMax, 2);
+
+  const lfOnlyItems = filterSamples(seeds, 'levis', 'gll_lf_ms', '', 'all', 'lf');
+  const lfOnlyStats = computeGllDashboardStats(lfOnlyItems);
+  assert.equal(lfOnlyStats.totalPc9, 1);
+
+  const csSample = {
+    ...seeds[0],
+    id: 'orbico-cs-1',
+    brand: 'orbico' as const,
+    category: 'cs_sms' as const,
+    sampleType: 'CS Sample',
+    stages: {
+      fabric_inhouse: { checked: true, date: '2026-12-10', updatedBy: 'Test' },
+      cutting_status: { checked: true, date: '2026-12-11', updatedBy: 'Test' },
+    },
+  };
+  const smsSample = {
+    ...seeds[0],
+    id: 'orbico-sms-1',
+    brand: 'orbico' as const,
+    category: 'cs_sms' as const,
+    sampleType: 'SMS Sample',
+    stages: {
+      fabric_inhouse: { checked: true, date: '2026-12-10', updatedBy: 'Test' },
+    },
+  };
+  const csSmsPool = [csSample, smsSample];
+
+  const csFiltered = filterSamples(csSmsPool, 'orbico', 'cs_sms', '', 'all', 'cs');
+  const csStats = computeGeneralDashboardStats(csFiltered, 'orbico', 'cs_sms');
+  assert.equal(csStats.totalSamples, 1);
+  assert.equal(
+    csStats.stageBreakdown.find((s) => s.id === 'cutting_status')?.val,
+    1,
+  );
+  assert.equal(
+    csStats.summaryMetrics.find((m) => m.id === 'cutting_complete')?.val,
+    1,
+  );
+
+  const smsFiltered = filterSamples(csSmsPool, 'orbico', 'cs_sms', '', 'all', 'sms');
+  const smsStats = computeGeneralDashboardStats(smsFiltered, 'orbico', 'cs_sms');
+  assert.equal(smsStats.totalSamples, 1);
+  assert.equal(
+    smsStats.stageBreakdown.find((s) => s.id === 'cutting_status')?.val,
+    0,
+  );
+});
+
+test('sampling season normalization, Excel detection, presets, filtering, and dashboard recalculation', () => {
+  assert.equal(normalizeSeasonLabel(' h1-26 '), 'H126');
+  assert.equal(normalizeSeasonLabel('H2/2026'), 'H226');
+  assert.equal(normalizeSeasonLabel('ss 27'), 'SS27');
+  assert.equal(extractSeasonCode('Levi_GLL_Requisition_H227.xlsx'), 'H227');
+  assert.equal(extractSeasonCode('H127 Dev Sample'), 'H127');
+
+  const seeds = createSeedItems();
+  assert.equal(resolveSampleSeason(seeds[0]), 'H127');
+
+  const rows = [
+    ['Dekko Isho Group — Sample Requisition'],
+    ['Buyer:', "Levi's", 'Season:', 'H226', 'Date:', '25-Apr-26'],
+    ['Category', 'Season', 'PC5', 'PC9', 'Color / Finish', 'Sample Type', 'Qty', 'Deadline'],
+    ['GLL, LF & MS Sampling', '', '00501', '00501-7701', 'Rinse Wash', 'GLL Sample', 3, '25-Apr-26'],
+    ['GLL, LF & MS Sampling', 'H127', '00501', '00501-7702', 'Medium Wash', 'LF Sample', 5, '26-Apr-26'],
+  ];
+  const parsed = parseRequisitionRows(rows, seeds, 'Ratul', '2026-04-10T09:00', 'Sheet1', 'Requisition_H226.xlsx');
+  assert.equal(parsed.detectedSeason, 'H226');
+  assert.equal(parsed.reviewDrafts[0].season, 'H226');
+  assert.equal(parsed.reviewDrafts[1].season, 'H127');
+
+  const built = buildSampleItemsFromDrafts(parsed.reviewDrafts, 'Ratul', '2026-04-10T09:00');
+  assert.equal(built[0].season, 'H226');
+  assert.equal(built[1].season, 'H127');
+
+  const pool = [
+    ...seeds,
+    { ...seeds[0], id: 'gll-h126', brand: 'levis' as const, category: 'gll_lf_ms' as const, pc9: '00501-1260', sampleType: 'GLL Sample', season: 'H126' },
+    { ...seeds[0], id: 'gll-h226', brand: 'levis' as const, category: 'gll_lf_ms' as const, pc9: '00501-2260', sampleType: 'LF Sample', season: 'H226' },
+    { ...seeds[0], id: 'gll-ss27', brand: 'levis' as const, category: 'gll_lf_ms' as const, pc9: '00501-2700', sampleType: 'MS Sample', season: 'SS27' },
+  ];
+
+  const seasonOpts = getSeasonFilterOptions(pool, 'levis', 'gll_lf_ms');
+  assert.deepEqual(
+    seasonOpts.map((o) => [o.key, o.count]),
+    [
+      ['all', 7],
+      ['H126', 1],
+      ['H226', 1],
+      ['H127', 0],
+      ['H227', 0],
+      ['SS27', 1],
+    ],
+  );
+
+  const h226Only = filterSamples(pool, 'levis', 'gll_lf_ms', '', 'all', 'all', 'H226');
+  assert.deepEqual(h226Only.map((i) => i.id), ['gll-h226']);
+  const h226GllStats = computeGllDashboardStats(h226Only);
+  assert.equal(h226GllStats.totalPc9, 1);
+
+  const orbicoPool = [
+    { ...seeds[0], id: 'orb-h126', brand: 'orbico' as const, category: 'cs_sms' as const, sampleType: 'CS Sample', season: 'H126' },
+    { ...seeds[0], id: 'orb-h127', brand: 'orbico' as const, category: 'cs_sms' as const, sampleType: 'SMS Sample', season: 'H127' },
+  ];
+  const orbicoH127 = filterSamples(orbicoPool, 'orbico', 'cs_sms', '', 'all', 'all', 'H127');
+  assert.deepEqual(orbicoH127.map((i) => i.id), ['orb-h127']);
+  const orbicoStats = computeGeneralDashboardStats(orbicoH127, 'orbico', 'cs_sms');
+  assert.equal(orbicoStats.totalSamples, 1);
+});
+
+test('applyBulkEditToSamples updates multiple fields cleanly and remains re-editable', () => {
+  const seeds = createSeedItems();
+  const targetIds = new Set(['lev-gen-1', 'lev-gen-2']);
+
+  const firstPass = applyBulkEditToSamples(
+    seeds,
+    targetIds,
+    {
+      sampleType: 'Sealer Sample',
+      season: 'h2-26',
+      gender: 'Women',
+      size: '28X30',
+      qty: 7,
+      deadline: '30-Apr-26',
+    },
+    'Ratul',
+    '2026-12-22T09:00',
+  );
+
+  assert.equal(firstPass.changedItems.length, 2);
+  assert.deepEqual(firstPass.appliedFieldLabels, [
+    'Sample Type',
+    'Season',
+    'Gender',
+    'Size',
+    'Qty',
+    'Deadline',
+  ]);
+  const edited1 = firstPass.nextItems.find((i) => i.id === 'lev-gen-1')!;
+  const edited2 = firstPass.nextItems.find((i) => i.id === 'lev-gen-2')!;
+  const untouched = firstPass.nextItems.find((i) => i.id === 'lev-gen-3')!;
+
+  assert.equal(edited1.sampleType, 'Sealer Sample');
+  assert.equal(edited1.season, 'H226');
+  assert.equal(edited1.gender, 'Women');
+  assert.equal(edited1.size, '28X30');
+  assert.equal(edited1.qty, 7);
+  assert.equal(edited1.deadline, '30-Apr-26');
+  assert.equal(edited2.season, 'H226');
+  assert.equal(edited2.qty, 7);
+  assert.equal(untouched.sampleType, 'H127 Dev Sample');
+
+  // Re-edit only Season and Quantity while preserving previously applied fields
+  const secondPass = applyBulkEditToSamples(
+    firstPass.nextItems,
+    targetIds,
+    {
+      season: 'H127',
+      qty: 10,
+    },
+    'Ratul',
+    '2026-12-22T09:05',
+  );
+  const reEdited1 = secondPass.nextItems.find((i) => i.id === 'lev-gen-1')!;
+  assert.equal(reEdited1.sampleType, 'Sealer Sample');
+  assert.equal(reEdited1.season, 'H127');
+  assert.equal(reEdited1.qty, 10);
+  assert.equal(reEdited1.deadline, '30-Apr-26');
+});
+
+test('lightweight mobile budgets & paginateSampleGroups bound initial cards while preserving groups', () => {
+  assert.equal(sanitizeWorkspaceId('  dekko_team!! '), 'dekko_team__');
+  assert.equal(sanitizeWorkspaceId('team_alpha'), 'dekko_team_alpha');
+  assert.equal(sanitizeWorkspaceId('   '), 'dekko_isho_team');
+
+  assert.equal(getInitialVisibleCardLimit(true, 1), 14);
+  assert.equal(getInitialVisibleCardLimit(false, 2), 14);
+  assert.equal(getInitialVisibleCardLimit(true, 4), 16);
+  assert.equal(getInitialVisibleCardLimit(false, 8), 28);
+
+  assert.equal(shouldDefaultCollapseDashboard(390, 4), true);
+  assert.equal(shouldDefaultCollapseDashboard(1280, 1), true);
+  assert.equal(shouldDefaultCollapseDashboard(1280, 4), false);
+
+  const seed = createSeedItems()[0];
+  const makeItem = (id: string, pc5: string, qty: number) => ({
+    ...seed,
+    id,
+    pc5,
+    pc9: `${pc5}-${id}`,
+    qty,
+  });
+
+  const groups = [
+    {
+      key: 'g1',
+      label: 'Group 1',
+      items: [makeItem('1', '00501', 2), makeItem('2', '00501', 3), makeItem('3', '00501', 4)],
+      totalQty: 9,
+      completedCount: 0,
+      sortValue: 1,
+    },
+    {
+      key: 'g2',
+      label: 'Group 2',
+      items: [makeItem('4', '00505', 5), makeItem('5', '00505', 6)],
+      totalQty: 11,
+      completedCount: 0,
+      sortValue: 2,
+    },
+  ];
+
+  const page1 = paginateSampleGroups(groups, 4);
+  assert.equal(page1.totalCards, 5);
+  assert.equal(page1.renderedCards, 4);
+  assert.equal(page1.hasMore, true);
+  assert.equal(page1.groups.length, 2);
+  assert.equal(page1.groups[0].items.length, 3);
+  assert.equal(page1.groups[1].items.length, 1);
+  // Preserves full group totals so section header counts remain accurate even while paginated
+  assert.equal(page1.groups[1].totalQty, 11);
+
+  const pageAll = paginateSampleGroups(groups, 10);
+  assert.equal(pageAll.renderedCards, 5);
+  assert.equal(pageAll.hasMore, false);
+  assert.equal(pageAll.groups[1].items.length, 2);
+});

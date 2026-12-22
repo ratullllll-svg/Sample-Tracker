@@ -21,7 +21,6 @@ import {
   type ActivitySortOrder,
 } from '../utils/activityHistory';
 import { BRANDS, formatShortDate } from '../utils/samplingDomain';
-import { fetchWorkspaceActivityLogs } from '../utils/firestoreSync';
 
 interface RecentActivitySectionProps {
   items: SampleItem[];
@@ -123,7 +122,8 @@ export const RecentActivitySection = memo(function RecentActivitySection({
     if (!isOpen || !cloudReady || !workspaceId) return;
     let active = true;
     setLoadingCloud(true);
-    void fetchWorkspaceActivityLogs(workspaceId, 500)
+    void import('../utils/firestoreSync')
+      .then((mod) => mod.fetchWorkspaceActivityLogs(workspaceId, 500))
       .then((logs) => {
         if (active) setCloudLogs(logs);
       })
@@ -140,13 +140,15 @@ export const RecentActivitySection = memo(function RecentActivitySection({
 
   const combinedHistory = useMemo(
     () =>
-      buildCombinedActivityHistory({
-        items,
-        cloudLogs,
-        localLogs,
-        recentActivity,
-      }),
-    [items, cloudLogs, localLogs, recentActivity],
+      isOpen
+        ? buildCombinedActivityHistory({
+            items,
+            cloudLogs,
+            localLogs,
+            recentActivity,
+          })
+        : [],
+    [isOpen, items, cloudLogs, localLogs, recentActivity],
   );
 
   const filteredResult = useMemo(
@@ -177,17 +179,25 @@ export const RecentActivitySection = memo(function RecentActivitySection({
     ],
   );
 
-  if (!recentActivity && combinedHistory.length === 0) {
-    return null;
-  }
-
-  const headlineEntry = recentActivity ?? (combinedHistory[0]
+  const headlineEntry = recentActivity ?? (localLogs[0]
     ? {
-        text: combinedHistory[0].text,
-        user: combinedHistory[0].user,
-        time: combinedHistory[0].time,
+        text: localLogs[0].text,
+        user: localLogs[0].user,
+        time: localLogs[0].time,
       }
-    : null);
+    : combinedHistory[0]
+      ? {
+          text: combinedHistory[0].text,
+          user: combinedHistory[0].user,
+          time: combinedHistory[0].time,
+        }
+      : items.length > 0
+        ? {
+            text: `${items.length} samples active across workspace`,
+            user: 'Team',
+            time: '',
+          }
+        : null);
 
   if (!headlineEntry) {
     return null;
@@ -249,9 +259,11 @@ export const RecentActivitySection = memo(function RecentActivitySection({
           >
             <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{isOpen ? 'Hide History' : 'All History'}</span>
-            <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              ({combinedHistory.length})
-            </span>
+            {isOpen && (
+              <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                ({combinedHistory.length})
+              </span>
+            )}
             {isOpen ? (
               <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             ) : (

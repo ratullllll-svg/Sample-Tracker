@@ -48,6 +48,7 @@ export interface SampleItem {
   fabric: string;
   faCode: string;
   sampleType: string;
+  season?: string;
   size: string;
   qty: number;
   deadline: string;

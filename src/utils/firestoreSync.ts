@@ -25,9 +25,15 @@ import type {
   StageProgressEntry,
   StoredActivityLog,
 } from '../types/sampling';
-import { buildEmptyStages, extractFaCode, nowLocalInput } from './samplingDomain';
+import {
+  buildEmptyStages,
+  DEFAULT_WORKSPACE_ID,
+  extractFaCode,
+  nowLocalInput,
+  sanitizeWorkspaceId,
+} from './samplingDomain';
 
-export const DEFAULT_WORKSPACE_ID = 'dekko_isho_team';
+export { DEFAULT_WORKSPACE_ID, sanitizeWorkspaceId };
 
 export interface CloudWorkspaceMeta {
   workspaceId: string;
@@ -49,6 +55,7 @@ export interface FirestoreSampleCreatePayload {
   fabric: string;
   faCode: string;
   sampleType: string;
+  season: string;
   size: string;
   qty: number;
   deadline: string;
@@ -68,16 +75,6 @@ export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'doc'): string
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .slice(0, 128);
   return cleaned || `${fallbackPrefix}_${Date.now()}`;
-}
-
-export function sanitizeWorkspaceId(raw: string): string {
-  const cleaned = String(raw || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 120);
-  if (!cleaned) return DEFAULT_WORKSPACE_ID;
-  const prefixed = cleaned.startsWith('dekko_') ? cleaned : `dekko_${cleaned}`;
-  return prefixed.length >= 6 ? prefixed.slice(0, 128) : DEFAULT_WORKSPACE_ID;
 }
 
 export function truncateStr(val: unknown, maxLen: number, fallback = ''): string {
@@ -129,6 +126,7 @@ export function toFirestoreSamplePayload(
     fabric,
     faCode: truncateStr(item.faCode || extractFaCode(fabric), 40, 'N/A'),
     sampleType: truncateStr(item.sampleType, 80, 'Sample'),
+    season: truncateStr(item.season, 40, ''),
     size: truncateStr(item.size, 30, '32X32'),
     qty: safeQty,
     deadline: truncateStr(item.deadline, 40, ''),
@@ -172,6 +170,7 @@ export function fromFirestoreSampleDoc(
     fabric: String(data.fabric ?? ''),
     faCode: String(data.faCode ?? 'N/A'),
     sampleType: String(data.sampleType ?? 'Sample'),
+    season: String(data.season ?? ''),
     size: String(data.size ?? '32X32'),
     qty: Number(data.qty) || 1,
     deadline: String(data.deadline ?? ''),
@@ -336,6 +335,7 @@ export async function updateSampleDetailsInCloud(
       fabric,
       faCode: truncateStr(item.faCode || extractFaCode(fabric), 40, 'N/A'),
       sampleType: truncateStr(item.sampleType, 80, 'Sample'),
+      season: truncateStr(item.season, 40, ''),
       size: truncateStr(item.size, 30, '32X32'),
       qty: safeQty,
       deadline: truncateStr(item.deadline, 40, ''),
@@ -370,6 +370,47 @@ export async function bulkUpdateSamplesProgressInCloud(
       });
     }
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function bulkUpdateSamplesDetailsInCloud(
+  workspaceId: string,
+  updatedItems: SampleItem[],
+): Promise<void> {
+  if (updatedItems.length === 0) return;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}/samples`;
+  try {
+    for (let i = 0; i < updatedItems.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const item of updatedItems.slice(i, i + 400)) {
+        const safeId = sanitizeFirestoreId(item.id, 'sample');
+        const fabric = truncateStr(item.fabric, 240, '');
+        const safeQty = Math.max(1, Math.min(100000, Math.round(Number(item.qty) || 1)));
+        batch.update(doc(db, 'workspaces', safeWs, 'samples', safeId), {
+          brand: item.brand,
+          category: item.category,
+          gender: truncateStr(item.gender, 30, 'Men'),
+          color: truncateStr(item.color, 120, 'TBD'),
+          fabric,
+          faCode: truncateStr(item.faCode || extractFaCode(fabric), 40, 'N/A'),
+          sampleType: truncateStr(item.sampleType, 80, 'Sample'),
+          season: truncateStr(item.season, 40, ''),
+          size: truncateStr(item.size, 30, '32X32'),
+          qty: safeQty,
+          deadline: truncateStr(item.deadline, 40, ''),
+          merchandiser: truncateStr(item.merchandiser, 80, ''),
+          awbNumber: truncateStr(item.awbNumber, 80, ''),
+          stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+          lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
+          lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

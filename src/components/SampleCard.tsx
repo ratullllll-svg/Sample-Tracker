@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,6 +18,7 @@ import {
   getItemProgress,
   getNextStage,
   getStagesFor,
+  resolveSampleSeason,
 } from '../utils/samplingDomain';
 
 interface SampleCardProps {
@@ -31,7 +32,8 @@ interface SampleCardProps {
   onToggleStage: (itemId: string, stageId: string, checked: boolean) => void;
   onUpdateStageDate: (itemId: string, stageId: string, dateValue: string) => void;
   onSaveAwb: (itemId: string, awbValue: string) => void;
-  onUploadDhlPdf: (itemId: string, file: File) => Promise<void>;
+  onRequestUploadDhlPdf: (itemId: string) => void;
+  isPdfExtracting?: boolean;
   onEditItem: (item: SampleItem) => void;
   onDeleteItem: (itemId: string) => void;
   onDragStart: (id: string) => void;
@@ -51,7 +53,8 @@ export const SampleCard = memo(function SampleCard({
   onToggleStage,
   onUpdateStageDate,
   onSaveAwb,
-  onUploadDhlPdf,
+  onRequestUploadDhlPdf,
+  isPdfExtracting = false,
   onEditItem,
   onDeleteItem,
   onDragStart,
@@ -61,28 +64,15 @@ export const SampleCard = memo(function SampleCard({
 }: SampleCardProps) {
   const [awbDraft, setAwbDraft] = useState(item.awbNumber || '');
   const [showDetails, setShowDetails] = useState(false);
-  const [pdfExtracting, setPdfExtracting] = useState(false);
-  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setAwbDraft(item.awbNumber || '');
   }, [item.awbNumber]);
 
-  const handleDhlPdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setPdfExtracting(true);
-    try {
-      await onUploadDhlPdf(item.id, file);
-    } finally {
-      setPdfExtracting(false);
-    }
-  };
-
   const stages = getStagesFor(item.brand, item.category);
   const { done, total, pct } = getItemProgress(item);
   const nextStage = getNextStage(item);
+  const seasonLabel = resolveSampleSeason(item);
   const brandAccent = BRANDS[item.brand].accent;
   const isComplete = done === total;
   const hasCriticalAlert = alerts.some((a) => a.severity === 'critical');
@@ -157,6 +147,14 @@ export const SampleCard = memo(function SampleCard({
               <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
                 {item.sampleType}
               </span>
+              {seasonLabel && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span className="font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                    {seasonLabel}
+                  </span>
+                </>
+              )}
               {item.deadline && (
                 <>
                   <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
@@ -269,32 +267,22 @@ export const SampleCard = memo(function SampleCard({
               </span>
             )}
 
-            <input
-              ref={pdfInputRef}
-              type="file"
-              accept="application/pdf,.pdf"
-              onChange={handleDhlPdfChange}
-              aria-label={`Upload DHL AWB PDF for ${item.pc9}`}
-              data-testid={`dhl-pdf-input-${item.pc9}`}
-              className="hidden"
-            />
-
             <button
               type="button"
-              disabled={pdfExtracting}
-              onClick={() => pdfInputRef.current?.click()}
+              disabled={isPdfExtracting}
+              onClick={() => onRequestUploadDhlPdf(item.id)}
               aria-label={`Upload DHL PDF for ${item.pc9}`}
               title="Upload DHL PDF to extract AWB number"
               data-testid={`dhl-pdf-btn-${item.pc9}`}
               className="liquid-btn min-h-[38px] min-w-[36px] sm:min-h-[36px] sm:min-w-0 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-full text-xs font-semibold border border-emerald-600/25 dark:border-emerald-400/25 bg-emerald-50/80 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {pdfExtracting ? (
+              {isPdfExtracting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
               ) : (
                 <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               )}
               <span className="hidden xl:inline">
-                {pdfExtracting ? 'Reading...' : 'DHL PDF'}
+                {isPdfExtracting ? 'Reading...' : 'DHL PDF'}
               </span>
             </button>
 
@@ -408,17 +396,17 @@ export const SampleCard = memo(function SampleCard({
                       </form>
                       <button
                         type="button"
-                        disabled={pdfExtracting}
-                        onClick={() => pdfInputRef.current?.click()}
+                        disabled={isPdfExtracting}
+                        onClick={() => onRequestUploadDhlPdf(item.id)}
                         data-testid={`dhl-pdf-stage-btn-${item.pc9}`}
                         className="w-full liquid-btn min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-emerald-600/25 dark:border-emerald-400/25 bg-emerald-50/75 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer"
                       >
-                        {pdfExtracting ? (
+                        {isPdfExtracting ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
                         ) : (
                           <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         )}
-                        <span>{pdfExtracting ? 'Extracting AWB...' : 'Upload DHL PDF'}</span>
+                        <span>{isPdfExtracting ? 'Extracting AWB...' : 'Upload DHL PDF'}</span>
                       </button>
                     </div>
                   ) : null}

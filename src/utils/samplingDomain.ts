@@ -241,16 +241,236 @@ export function getNextStage(item: SampleItem): StageDefinition | null {
   return stages.find((stage) => !item.stages?.[stage.id]?.checked) || null;
 }
 
+export interface SampleTypeFilterOption {
+  key: string;
+  label: string;
+  count: number;
+}
+
+interface SampleTypePreset {
+  key: string;
+  label: string;
+  pattern: RegExp;
+}
+
+const SAMPLE_TYPE_PRESETS_BY_CATEGORY: Record<CategoryId, SampleTypePreset[]> = {
+  general: [
+    { key: 'merchant', label: 'Merchant Sample', pattern: /\bmerchant(?:ising)?\b|\bmerch\b/i },
+    { key: 'test', label: 'Test Sample', pattern: /\btest(?:ing)?\b/i },
+    { key: 'sealer', label: 'Sealer Sample', pattern: /\bsealer\b|\bseal\b/i },
+    { key: 'fit', label: 'Fit Sample', pattern: /\bfit\b/i },
+    { key: 'development', label: 'Development Sample', pattern: /\bdev(?:elopment)?\b/i },
+  ],
+  proto: [
+    { key: 'onsite_proto', label: 'Onsite Proto', pattern: /on[\s-]*site/i },
+    { key: 'first_proto', label: '1st / First Proto', pattern: /\b(?:1st|first)\b/i },
+  ],
+  gll_lf_ms: [
+    { key: 'gll', label: 'GLL', pattern: /\bgll\b/i },
+    { key: 'lf', label: 'LF', pattern: /\blf\b|\bline\s*finish\b/i },
+    { key: 'ms', label: 'MS', pattern: /\bms\b|\bmerchant(?:ising)?\b/i },
+  ],
+  cs_sms: [
+    { key: 'cs', label: 'CS Sample', pattern: /\bcs\b/i },
+    { key: 'sms', label: 'SMS Sample', pattern: /\bsms\b|\bsalesman\b/i },
+  ],
+};
+
+export function matchesSampleTypeFilter(
+  sampleTypeRaw: string,
+  category: CategoryId,
+  filterKey: string,
+): boolean {
+  if (!filterKey || filterKey === 'all') return true;
+  const raw = String(sampleTypeRaw || '').trim();
+  const normalized = raw.toLowerCase();
+
+  if (filterKey.startsWith('exact:')) {
+    return normalized === filterKey.slice('exact:'.length);
+  }
+
+  const presets = SAMPLE_TYPE_PRESETS_BY_CATEGORY[category] || [];
+  const preset = presets.find((p) => p.key === filterKey);
+  if (preset) {
+    return preset.pattern.test(raw);
+  }
+
+  return normalized === filterKey.toLowerCase();
+}
+
+export function getSampleTypeFilterOptions(
+  items: SampleItem[],
+  brand: BrandId,
+  category: CategoryId,
+): SampleTypeFilterOption[] {
+  const scoped = items.filter((item) => item.brand === brand && item.category === category);
+  const presets = SAMPLE_TYPE_PRESETS_BY_CATEGORY[category] || [];
+
+  const options: SampleTypeFilterOption[] = [
+    { key: 'all', label: 'All Types', count: scoped.length },
+  ];
+
+  for (const preset of presets) {
+    const count = scoped.filter((item) => preset.pattern.test(String(item.sampleType || ''))).length;
+    options.push({ key: preset.key, label: preset.label, count });
+  }
+
+  const extraMap = new Map<string, { label: string; count: number }>();
+  for (const item of scoped) {
+    const raw = String(item.sampleType || '').trim();
+    if (!raw) continue;
+    const matchedAnyPreset = presets.some((preset) => preset.pattern.test(raw));
+    if (matchedAnyPreset) continue;
+    const norm = raw.toLowerCase();
+    const existing = extraMap.get(norm);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      extraMap.set(norm, { label: raw, count: 1 });
+    }
+  }
+
+  const extras = Array.from(extraMap.entries())
+    .sort((a, b) => a[1].label.localeCompare(b[1].label, undefined, { numeric: true, sensitivity: 'base' }))
+    .map(([norm, info]) => ({
+      key: `exact:${norm}`,
+      label: info.label,
+      count: info.count,
+    }));
+
+  return [...options, ...extras];
+}
+
+export const DEFAULT_SEASON_PRESETS = ['H126', 'H226', 'H127', 'H227'] as const;
+
+export interface SeasonFilterOption {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export function normalizeSeasonLabel(raw: string): string {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+
+  const halfYearMatch = cleaned.match(/^(h\s*[12])[\s/-]*(20)?(\d{2})$/i);
+  if (halfYearMatch) {
+    const half = halfYearMatch[1].replace(/\s+/g, '').toUpperCase();
+    const yr = halfYearMatch[3];
+    return `${half}${yr}`.slice(0, 40);
+  }
+
+  const alphaYearMatch = cleaned.match(/^(ss|fw|fa|sp|su|ho|aw)[\s/-]*(20)?(\d{2})$/i);
+  if (alphaYearMatch) {
+    const code = alphaYearMatch[1].toUpperCase();
+    const yr = alphaYearMatch[3];
+    return `${code}${yr}`.slice(0, 40);
+  }
+
+  return cleaned.slice(0, 40);
+}
+
+export function extractSeasonCode(text: string): string {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+
+  const halfMatch = raw.match(/(?:^|[^a-z0-9])(h\s*[12])[\s/_-]*(?:20)?(\d{2})(?=[^a-z0-9]|$)/i);
+  if (halfMatch) {
+    return `${halfMatch[1].replace(/\s+/g, '').toUpperCase()}${halfMatch[2]}`;
+  }
+
+  const alphaMatch = raw.match(/(?:^|[^a-z0-9])(ss|fw|fa|sp|su|ho|aw)[\s/_-]*(?:20)?(\d{2})(?=[^a-z0-9]|$)/i);
+  if (alphaMatch) {
+    return `${alphaMatch[1].toUpperCase()}${alphaMatch[2]}`;
+  }
+
+  return '';
+}
+
+export function resolveSampleSeason(
+  item: Pick<SampleItem, 'season' | 'sampleType'>,
+): string {
+  const explicit = normalizeSeasonLabel(item.season || '');
+  if (explicit) return explicit;
+  return extractSeasonCode(item.sampleType || '');
+}
+
+export function getSeasonFilterOptions(
+  items: SampleItem[],
+  brand: BrandId,
+  category: CategoryId,
+): SeasonFilterOption[] {
+  const scoped = items.filter((item) => item.brand === brand && item.category === category);
+  const counts = new Map<string, { label: string; count: number }>();
+
+  for (const item of scoped) {
+    const season = resolveSampleSeason(item);
+    if (!season) continue;
+    const key = season.toUpperCase();
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(key, { label: season, count: 1 });
+    }
+  }
+
+  const options: SeasonFilterOption[] = [
+    { key: 'all', label: 'All Seasons', count: scoped.length },
+  ];
+
+  const seenKeys = new Set<string>();
+  for (const preset of DEFAULT_SEASON_PRESETS) {
+    const key = preset.toUpperCase();
+    seenKeys.add(key);
+    const entry = counts.get(key);
+    options.push({
+      key: preset,
+      label: preset,
+      count: entry?.count ?? 0,
+    });
+  }
+
+  const extras = Array.from(counts.entries())
+    .filter(([key]) => !seenKeys.has(key))
+    .sort((a, b) =>
+      a[1].label.localeCompare(b[1].label, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      }),
+    )
+    .map(([, entry]) => ({
+      key: entry.label,
+      label: entry.label,
+      count: entry.count,
+    }));
+
+  return [...options, ...extras];
+}
+
 export function filterSamples(
   items: SampleItem[],
   brand: BrandId,
   category: CategoryId,
   searchQuery: string,
   statusFilter: StatusFilter,
+  sampleTypeFilter = 'all',
+  seasonFilter = 'all',
 ): SampleItem[] {
   const q = searchQuery.trim().toLowerCase();
+  const targetSeason =
+    seasonFilter && seasonFilter !== 'all'
+      ? normalizeSeasonLabel(seasonFilter).toUpperCase()
+      : '';
   return items.filter((item) => {
     if (item.brand !== brand || item.category !== category) return false;
+    if (sampleTypeFilter !== 'all' && !matchesSampleTypeFilter(item.sampleType, category, sampleTypeFilter)) {
+      return false;
+    }
+    const resolvedSeason = resolveSampleSeason(item);
+    if (targetSeason && resolvedSeason.toUpperCase() !== targetSeason) {
+      return false;
+    }
     if (q) {
       const hay = [
         item.pc5,
@@ -259,6 +479,7 @@ export function filterSamples(
         item.faCode,
         item.fabric,
         item.sampleType,
+        resolvedSeason,
         item.awbNumber,
         item.merchandiser,
       ]
@@ -740,6 +961,7 @@ export interface ReviewDraftItem {
   fabric: string;
   faCode: string;
   sampleType: string;
+  season: string;
   size: string;
   qty: number;
   deadline: string;
@@ -756,6 +978,7 @@ export interface ParsedRequisitionResult {
   detectedBuyer: string;
   detectedMerchandiser: string;
   detectedDate: string;
+  detectedSeason: string;
 }
 
 function normalizeHeaderCell(cell: unknown): string {
@@ -842,6 +1065,7 @@ export function buildSampleItemsFromDrafts(
         fabric,
         faCode: faCode || 'N/A',
         sampleType: d.sampleType.trim() || 'Development Sample',
+        season: normalizeSeasonLabel(d.season || ''),
         size: d.size.trim() || '32X32',
         qty: parseQtyValue(d.qty),
         deadline: d.deadline.trim() || 'TBD',
@@ -860,10 +1084,12 @@ export function parseRequisitionRows(
   actorName: string,
   timestamp = nowLocalInput(),
   sheetName = 'Sheet1',
+  fileName = '',
 ): ParsedRequisitionResult {
   let detectedBuyer = '';
   let detectedMerchandiser = '';
   let detectedDate = '';
+  let detectedSeason = '';
   let headerIdx = -1;
 
   const scanLimit = Math.min(rows.length, 50);
@@ -880,6 +1106,23 @@ export function parseRequisitionRows(
         row,
         /(?:^|\b)(?:req\.?\s*date|target\s*date|deadline|date)\s*:/i,
       );
+    }
+    if (!detectedSeason) {
+      const explicitSeasonMeta = extractInlineMetaValue(
+        row,
+        /(?:^|\b)(?:sampling\s*)?season\s*:/i,
+      );
+      if (explicitSeasonMeta) {
+        detectedSeason = normalizeSeasonLabel(explicitSeasonMeta);
+      } else {
+        for (const cell of row) {
+          const code = extractSeasonCode(String(cell ?? ''));
+          if (code) {
+            detectedSeason = code;
+            break;
+          }
+        }
+      }
     }
 
     const lowerCells = row.map(normalizeHeaderCell);
@@ -928,6 +1171,7 @@ export function parseRequisitionRows(
     [/^sample[\s_-]*type$/, /^req\.?[\s_-]*type$/, /^type$/],
     [/\bsample[\s_-]*type\b/, /^(?!.*fabric)(?!.*wash).*\btype\b/],
   );
+  const cSeason = claim([/^season$/, /^sampling[\s_-]*season$/, /^szn$/], [/\bseason\b/]);
   const cGender = claim([/^gender$/, /^dept\.?$/, /^division$/], [/\bgender\b/]);
   const cColor = claim(
     [/^color$/, /^color\s*\/\s*finish$/, /^finish$/, /^wash\s*(name|color)?$/, /^colorway$/],
@@ -954,6 +1198,10 @@ export function parseRequisitionRows(
   const cMerch = claim([/^merchandiser$/, /^merch\.?$/], [/\bmerchandiser\b/, /\bmerch\b/]);
   const cAwb = claim([/^awb$/, /^awb\s*(#|no\.?|number)$/], [/\bawb\b/]);
 
+  if (!detectedSeason) {
+    detectedSeason = extractSeasonCode(sheetName) || extractSeasonCode(fileName);
+  }
+
   const existingKeys = new Set(
     existingItems.map((i) => `${i.brand}|${i.category}|${i.pc9.trim().toLowerCase()}`),
   );
@@ -964,6 +1212,7 @@ export function parseRequisitionRows(
   let lastPc5 = '';
   let lastGender = '';
   let lastSampleType = '';
+  let lastSeason = '';
   let lastSize = '';
   let lastDeadline = '';
   let lastFabric = '';
@@ -991,6 +1240,8 @@ export function parseRequisitionRows(
     if (rawGender) lastGender = rawGender;
     const rawType = cellText(row, cSampleType);
     if (rawType) lastSampleType = rawType;
+    const rawSeason = normalizeSeasonLabel(cellText(row, cSeason));
+    if (rawSeason) lastSeason = rawSeason;
     const rawSize = cellText(row, cSize);
     if (rawSize) lastSize = rawSize;
     const rawDeadline = cDeadline >= 0 ? normalizeExcelDate(row[cDeadline]) : '';
@@ -1012,6 +1263,15 @@ export function parseRequisitionRows(
     const rowMerch = cellText(row, cMerch) || detectedMerchandiser || actorName || 'Team';
     const rowAwb = cellText(row, cAwb);
     const resolvedSampleType = rawType || (isContinuationRow ? lastSampleType : '') || 'Development Sample';
+    const resolvedSeason =
+      rawSeason ||
+      (isContinuationRow ? lastSeason : '') ||
+      detectedSeason ||
+      extractSeasonCode(resolvedSampleType) ||
+      '';
+    if (!detectedSeason && resolvedSeason) {
+      detectedSeason = resolvedSeason;
+    }
     const resolvedCategoryText = rawCategory || (isContinuationRow ? lastCategoryText : '');
 
     const { brand, category } = detectBrandAndCategory(
@@ -1043,6 +1303,7 @@ export function parseRequisitionRows(
       fabric: resolvedFabric,
       faCode: faCode || 'N/A',
       sampleType: resolvedSampleType,
+      season: resolvedSeason,
       size: rawSize || (isContinuationRow ? lastSize : '') || '32X32',
       qty: qtyVal,
       deadline: rawDeadline || (isContinuationRow ? lastDeadline : '') || detectedDate || 'TBD',
@@ -1063,6 +1324,7 @@ export function parseRequisitionRows(
     detectedBuyer,
     detectedMerchandiser,
     detectedDate,
+    detectedSeason,
   };
 }
 
@@ -1133,3 +1395,204 @@ export function createSeedItems(): SampleItem[] {
     make('liv-gen-1', 'liverpool', 'general', 'LIV88', 'LIV88-0204', 'Women', 'Classic Rinse Indigo', 'AMBER DENIM — FA331088', 'Test Sample', '28X30', 2, '17-Apr-26', 'Tanvir', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent', 'wash_completed', 'wash_received', 'in_finishing', 'ready_for_review', 'ready_to_send', 'sending_date', 'awb'], 'DHL-88492011'),
   ];
 }
+
+export interface BulkEditSamplePatch {
+  brand?: BrandId;
+  category?: CategoryId;
+  sampleType?: string;
+  season?: string;
+  gender?: string;
+  size?: string;
+  qty?: number;
+  deadline?: string;
+  merchandiser?: string;
+  color?: string;
+  fabric?: string;
+  faCode?: string;
+  awbNumber?: string;
+}
+
+export function applyBulkEditToSamples(
+  items: SampleItem[],
+  targetIds: Set<string>,
+  patch: BulkEditSamplePatch,
+  actorName: string,
+  timestamp = nowLocalInput(),
+): { nextItems: SampleItem[]; changedItems: SampleItem[]; appliedFieldLabels: string[] } {
+  const hasBrand = patch.brand !== undefined;
+  const hasCategory = patch.category !== undefined;
+  const hasSampleType = patch.sampleType !== undefined;
+  const hasSeason = patch.season !== undefined;
+  const hasGender = patch.gender !== undefined;
+  const hasSize = patch.size !== undefined;
+  const hasQty = patch.qty !== undefined;
+  const hasDeadline = patch.deadline !== undefined;
+  const hasMerchandiser = patch.merchandiser !== undefined;
+  const hasColor = patch.color !== undefined;
+  const hasFabric = patch.fabric !== undefined;
+  const hasFaCode = patch.faCode !== undefined;
+  const hasAwb = patch.awbNumber !== undefined;
+
+  const appliedFieldLabels: string[] = [];
+  if (hasSampleType) appliedFieldLabels.push('Sample Type');
+  if (hasSeason) appliedFieldLabels.push('Season');
+  if (hasGender) appliedFieldLabels.push('Gender');
+  if (hasSize) appliedFieldLabels.push('Size');
+  if (hasQty) appliedFieldLabels.push('Qty');
+  if (hasDeadline) appliedFieldLabels.push('Deadline');
+  if (hasMerchandiser) appliedFieldLabels.push('Merchandiser');
+  if (hasColor) appliedFieldLabels.push('Color');
+  if (hasFabric) appliedFieldLabels.push('Fabric');
+  if (hasFaCode) appliedFieldLabels.push('FA Code');
+  if (hasAwb) appliedFieldLabels.push('AWB');
+  if (hasBrand || hasCategory) appliedFieldLabels.push('Section');
+
+  if (targetIds.size === 0 || appliedFieldLabels.length === 0) {
+    return { nextItems: items, changedItems: [], appliedFieldLabels: [] };
+  }
+
+  const actor = actorName.trim() || 'Team';
+  const changedItems: SampleItem[] = [];
+
+  const nextItems = items.map((item) => {
+    if (!targetIds.has(item.id)) return item;
+
+    const nextBrand = hasBrand ? (patch.brand as BrandId) : item.brand;
+    const validCategories = BRANDS[nextBrand].categories;
+    const requestedCategory = hasCategory ? (patch.category as CategoryId) : item.category;
+    const nextCategory = validCategories.some((c) => c.id === requestedCategory)
+      ? requestedCategory
+      : validCategories[0].id;
+
+    const nextStages =
+      nextBrand !== item.brand || nextCategory !== item.category
+        ? mergeStagesForCategory(nextBrand, nextCategory, item.stages)
+        : item.stages;
+
+    const cleanFabric = hasFabric ? String(patch.fabric || '').trim() : item.fabric;
+    const resolvedFaCode = hasFaCode
+      ? String(patch.faCode || '').trim() || 'N/A'
+      : hasFabric && /FA[\s-]*\d+/i.test(cleanFabric)
+        ? extractFaCode(cleanFabric)
+        : item.faCode;
+
+    const cleanAwb = hasAwb ? String(patch.awbNumber || '').trim() : item.awbNumber;
+    const stagesWithAwb =
+      hasAwb && cleanAwb && nextStages.awb && !nextStages.awb.checked
+        ? {
+            ...nextStages,
+            awb: {
+              checked: true,
+              date: nextStages.awb.date || timestamp,
+              updatedBy: actor,
+            },
+          }
+        : nextStages;
+
+    const updated: SampleItem = {
+      ...item,
+      brand: nextBrand,
+      category: nextCategory,
+      sampleType: hasSampleType
+        ? String(patch.sampleType || '').trim() || item.sampleType
+        : item.sampleType,
+      season: hasSeason ? normalizeSeasonLabel(patch.season || '') : item.season,
+      gender: hasGender ? String(patch.gender || '').trim() || item.gender : item.gender,
+      size: hasSize ? String(patch.size || '').trim() || item.size : item.size,
+      qty: hasQty ? parseQtyValue(patch.qty) : item.qty,
+      deadline: hasDeadline ? String(patch.deadline || '').trim() || 'TBD' : item.deadline,
+      merchandiser: hasMerchandiser
+        ? String(patch.merchandiser || '').trim()
+        : item.merchandiser,
+      color: hasColor ? String(patch.color || '').trim() || item.color : item.color,
+      fabric: cleanFabric,
+      faCode: resolvedFaCode,
+      awbNumber: cleanAwb,
+      stages: stagesWithAwb,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+    };
+
+    changedItems.push(updated);
+    return updated;
+  });
+
+  return { nextItems, changedItems, appliedFieldLabels };
+}
+
+export const DEFAULT_WORKSPACE_ID = 'dekko_isho_team';
+
+export function sanitizeWorkspaceId(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 120);
+  if (!cleaned) return DEFAULT_WORKSPACE_ID;
+  const prefixed = cleaned.startsWith('dekko_') ? cleaned : `dekko_${cleaned}`;
+  return prefixed.length >= 6 ? prefixed.slice(0, 128) : DEFAULT_WORKSPACE_ID;
+}
+
+export function getInitialVisibleCardLimit(
+  isCompactViewport: boolean,
+  deviceMemoryGb?: number,
+): number {
+  if (typeof deviceMemoryGb === 'number' && deviceMemoryGb > 0 && deviceMemoryGb <= 2) {
+    return 14;
+  }
+  return isCompactViewport ? 16 : 28;
+}
+
+export function shouldDefaultCollapseDashboard(
+  viewportWidth: number,
+  deviceMemoryGb?: number,
+): boolean {
+  if (typeof deviceMemoryGb === 'number' && deviceMemoryGb > 0 && deviceMemoryGb <= 1.5) {
+    return true;
+  }
+  return viewportWidth > 0 && viewportWidth < 640;
+}
+
+export interface PaginatedSampleGroupsResult {
+  groups: SampleGroup[];
+  renderedCards: number;
+  totalCards: number;
+  hasMore: boolean;
+}
+
+export function paginateSampleGroups(
+  groups: SampleGroup[],
+  maxCards: number,
+): PaginatedSampleGroupsResult {
+  const safeLimit = Math.max(1, Math.floor(maxCards));
+  let totalCards = 0;
+  for (const g of groups) {
+    totalCards += g.items.length;
+  }
+
+  const slicedGroups: SampleGroup[] = [];
+  let renderedCards = 0;
+
+  for (const group of groups) {
+    if (renderedCards >= safeLimit) break;
+    const remaining = safeLimit - renderedCards;
+    if (group.items.length <= remaining) {
+      slicedGroups.push(group);
+      renderedCards += group.items.length;
+    } else {
+      slicedGroups.push({
+        ...group,
+        items: group.items.slice(0, remaining),
+      });
+      renderedCards += remaining;
+    }
+  }
+
+  return {
+    groups: slicedGroups,
+    renderedCards,
+    totalCards,
+    hasMore: renderedCards < totalCards,
+  };
+}
+
+

@@ -17,20 +17,23 @@
     <meta property="og:description" content="Real-time garment sampling stage tracker for Levi's, Orbico, and Liverpool with Excel requisition auto-sorting, bulk stage updates, SLA push alerts, and live GLL/LF/MS summary dashboard." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
-    <noscript>
-      <link
-        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-        rel="stylesheet"
-      />
-    </noscript>
+    <script>
+      (function () {
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var saveData = Boolean(conn && conn.saveData);
+        var lowMem = typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 2;
+        if (saveData || lowMem) return;
+        var l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href =
+          'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap';
+        l.media = 'print';
+        l.onload = function () {
+          l.media = 'all';
+        };
+        document.head.appendChild(l);
+      })();
+    </script>
   </head>
   <body class="antialiased">
     <div id="root"></div>

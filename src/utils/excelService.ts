@@ -1,11 +1,13 @@
 import type { WorkSheet } from 'xlsx';
-import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
+import type { BrandId, CategoryId, OrganizeMode, SampleItem } from '../types/sampling';
 import {
   BRANDS,
+  extractSeasonCode,
   getItemProgress,
   getStagesFor,
   groupAndOrganizeSamples,
   parseRequisitionRows,
+  resolveSampleSeason,
   sortDraftsDateWise,
   type ParsedRequisitionResult,
   type ReviewDraftItem,
@@ -19,6 +21,13 @@ export interface ParsedWorkbookForReview {
   detectedBuyer: string;
   detectedMerchandiser: string;
   detectedDate: string;
+  detectedSeason: string;
+}
+
+export interface ExportTrackerOptions {
+  filteredItems?: SampleItem[];
+  organizeMode?: OrganizeMode;
+  filterLabel?: string;
 }
 
 let xlsxPromise: Promise<typeof import('xlsx')> | null = null;
@@ -84,6 +93,7 @@ export async function parseExcelWorkbookForReview(
   let detectedBuyer = '';
   let detectedMerchandiser = '';
   let detectedDate = '';
+  let detectedSeason = extractSeasonCode(file.name);
   let lastError: Error | null = null;
 
   for (const sheetName of sheetNames) {
@@ -97,6 +107,7 @@ export async function parseExcelWorkbookForReview(
         actorName,
         undefined,
         sheetName,
+        file.name,
       );
       if (parsed.reviewDrafts.length > 0) {
         parsedSheets.push(sheetName);
@@ -106,6 +117,7 @@ export async function parseExcelWorkbookForReview(
           detectedMerchandiser = parsed.detectedMerchandiser;
         }
         if (!detectedDate && parsed.detectedDate) detectedDate = parsed.detectedDate;
+        if (parsed.detectedSeason) detectedSeason = parsed.detectedSeason;
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
@@ -124,6 +136,7 @@ export async function parseExcelWorkbookForReview(
     detectedBuyer,
     detectedMerchandiser,
     detectedDate,
+    detectedSeason,
   };
 }
 
@@ -137,25 +150,26 @@ export async function parseExcelRequisitionFile(
   const sheetName = workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
   const rows = sheetToExpandedMatrix(XLSX, sheet);
-  return parseRequisitionRows(rows, existingItems, actorName, undefined, sheetName);
+  return parseRequisitionRows(rows, existingItems, actorName, undefined, sheetName, file.name);
 }
 
 export async function downloadRequisitionTemplate(): Promise<void> {
   const XLSX = await loadXlsx();
   const wsData = [
     ['Dekko Isho Group — Sample Requisition Format'],
-    ['Buyer:', "Levi's", 'Merchandiser:', 'Ratul', 'Date:', '10-Apr-26'],
+    ['Buyer:', "Levi's", 'Merchandiser:', 'Ratul', 'Season:', 'H127', 'Date:', '10-Apr-26'],
     [],
-    ['Buyer', 'Category', 'PC5', 'PC9', 'Gender', 'Color / Finish', 'Fabric / Mill', 'FA Code', 'Sample Type', 'Size', 'Qty', 'Deadline', 'Merchandiser'],
-    ["Levi's", 'General Sampling', '0084U', '0084U-0021', 'Men', 'Dark Indigo Vintage', 'ARTISTIC MILLINERS', 'FA408486', 'Sealer Sample', '32X32', 4, '18-Apr-26', 'Ratul'],
-    ["Levi's", 'GLL, LF & MS Sampling', '00501', '00501-4410', 'Men', 'Authentic Rinse', 'ARVIND MILLS', 'FA512900', 'GLL Sample', '32X32', 6, '20-Apr-26', 'Ratul'],
-    ["Levi's", 'Proto', 'A8492', 'A8492-0012', 'Women', 'Washed Black', 'PACIFIC JEANS', 'FA391042', 'On-Site Proto', '28X30', 3, '22-Apr-26', 'Ratul'],
+    ['Buyer', 'Category', 'Season', 'PC5', 'PC9', 'Gender', 'Color / Finish', 'Fabric / Mill', 'FA Code', 'Sample Type', 'Size', 'Qty', 'Deadline', 'Merchandiser'],
+    ["Levi's", 'General Sampling', 'H127', '0084U', '0084U-0021', 'Men', 'Dark Indigo Vintage', 'ARTISTIC MILLINERS', 'FA408486', 'Sealer Sample', '32X32', 4, '18-Apr-26', 'Ratul'],
+    ["Levi's", 'GLL, LF & MS Sampling', 'H127', '00501', '00501-4410', 'Men', 'Authentic Rinse', 'ARVIND MILLS', 'FA512900', 'GLL Sample', '32X32', 6, '20-Apr-26', 'Ratul'],
+    ["Levi's", 'Proto', 'H226', 'A8492', 'A8492-0012', 'Women', 'Washed Black', 'PACIFIC JEANS', 'FA391042', 'On-Site Proto', '28X30', 3, '22-Apr-26', 'Ratul'],
   ];
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!cols'] = [
     { wch: 12 },
     { wch: 24 },
+    { wch: 10 },
     { wch: 10 },
     { wch: 14 },
     { wch: 10 },
@@ -172,18 +186,22 @@ export async function downloadRequisitionTemplate(): Promise<void> {
   XLSX.writeFile(wb, 'Dekko_Isho_Sample_Requisition_Template.xlsx');
 }
 
-export async function exportCategoryToExcel(
+export function buildExportRows(
   items: SampleItem[],
   brand: BrandId,
   category: CategoryId,
-): Promise<number> {
-  const filtered = items.filter((item) => item.brand === brand && item.category === category);
-  if (filtered.length === 0) return 0;
+  options?: ExportTrackerOptions,
+): Record<string, string | number>[] {
+  const sourceItems =
+    options?.filteredItems ??
+    items.filter((item) => item.brand === brand && item.category === category);
+  if (sourceItems.length === 0) return [];
 
-  const XLSX = await loadXlsx();
-  const organized = groupAndOrganizeSamples(filtered, 'date').flatMap((g) => g.items);
+  const mode = options?.organizeMode ?? 'date';
+  const organized = groupAndOrganizeSamples(sourceItems, mode).flatMap((g) => g.items);
   const stages = getStagesFor(brand, category);
-  const rows = organized.map((item) => {
+
+  return organized.map((item) => {
     const { done, total } = getItemProgress(item);
     const row: Record<string, string | number> = {
       Brand: BRANDS[item.brand].name,
@@ -195,6 +213,7 @@ export async function exportCategoryToExcel(
       Fabric: item.fabric,
       'FA Code': item.faCode,
       'Sample Type': item.sampleType,
+      Season: resolveSampleSeason(item),
       Size: item.size,
       Qty: item.qty,
       Deadline: item.deadline,
@@ -208,10 +227,37 @@ export async function exportCategoryToExcel(
     }
     return row;
   });
+}
 
+export function buildExportFileName(
+  brand: BrandId,
+  category: CategoryId,
+  filterLabel?: string,
+): string {
+  const cleanSuffix = String(filterLabel || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (cleanSuffix) {
+    return `Dekko_Isho_${brand}_${category}_${cleanSuffix}_Tracker.xlsx`;
+  }
+  return `Dekko_Isho_${brand}_${category}_Tracker.xlsx`;
+}
+
+export async function exportCategoryToExcel(
+  items: SampleItem[],
+  brand: BrandId,
+  category: CategoryId,
+  options?: ExportTrackerOptions,
+): Promise<number> {
+  const rows = buildExportRows(items, brand, category, options);
+  if (rows.length === 0) return 0;
+
+  const XLSX = await loadXlsx();
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(rows);
   XLSX.utils.book_append_sheet(wb, ws, 'Sampling Tracker');
-  XLSX.writeFile(wb, `Dekko_Isho_${brand}_${category}_Tracker.xlsx`);
-  return filtered.length;
+  XLSX.writeFile(wb, buildExportFileName(brand, category, options?.filterLabel));
+  return rows.length;
 }

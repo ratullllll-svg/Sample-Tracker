@@ -1,9 +1,16 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { GllMetric, SampleItem } from '../types/sampling';
-import { computeGllDashboardStats } from '../utils/samplingDomain';
+import {
+  computeGllDashboardStats,
+  shouldDefaultCollapseDashboard,
+} from '../utils/samplingDomain';
+
+const GLL_DASHBOARD_COLLAPSE_KEY = 'dekko_gll_dashboard_collapsed';
 
 interface GllSummaryDashboardProps {
   items: SampleItem[];
+  filterLabel?: string | null;
 }
 
 function getBarColorClass(metric: GllMetric): string {
@@ -43,7 +50,32 @@ function getBaselineTickClass(metric: GllMetric): string {
 
 export const GllSummaryDashboard = memo(function GllSummaryDashboard({
   items,
+  filterLabel,
 }: GllSummaryDashboardProps) {
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(GLL_DASHBOARD_COLLAPSE_KEY);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+      const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+      return shouldDefaultCollapseDashboard(window.innerWidth, devMem);
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleCollapsed = () => {
+    setIsCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(GLL_DASHBOARD_COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const {
     metrics,
     stageMetrics,
@@ -57,6 +89,43 @@ export const GllSummaryDashboard = memo(function GllSummaryDashboard({
     axisTicks,
   } = useMemo(() => computeGllDashboardStats(items), [items]);
 
+  if (isCollapsed) {
+    return (
+      <section
+        aria-label="GLL, LF and MS Individual Summary Dashboard"
+        data-testid="gll-summary-dashboard"
+        className="liquid-surface rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h2 className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
+            GLL / LF / MS Summary
+          </h2>
+          {filterLabel && (
+            <span
+              data-testid="gll-active-filter-label"
+              className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 truncate"
+            >
+              · {filterLabel}
+            </span>
+          )}
+          <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+            · {totalPc9} PC9 · {readyToSend} ready ({readyPct}%)
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-expanded={false}
+          data-testid="gll-dashboard-toggle-btn"
+          className="liquid-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer whitespace-nowrap"
+        >
+          <span>Show</span>
+          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="GLL, LF and MS Individual Summary Dashboard"
@@ -64,13 +133,35 @@ export const GllSummaryDashboard = memo(function GllSummaryDashboard({
       className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch"
     >
       <div className="xl:col-span-5 liquid-surface rounded-3xl overflow-hidden flex flex-col">
-        <div className="px-5 py-3.5 bg-slate-900/[0.03] dark:bg-white/[0.05] border-b border-slate-900/8 dark:border-white/10 flex items-center justify-between">
-          <h2 className="text-xs font-bold tracking-wider uppercase text-slate-800 dark:text-slate-100">
-            SUMMARY
-          </h2>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Count
-          </span>
+        <div className="px-5 py-3.5 bg-slate-900/[0.03] dark:bg-white/[0.05] border-b border-slate-900/8 dark:border-white/10 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-xs font-bold tracking-wider uppercase text-slate-800 dark:text-slate-100 shrink-0">
+              SUMMARY
+            </h2>
+            {filterLabel && (
+              <span
+                data-testid="gll-active-filter-label"
+                className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 truncate"
+              >
+                · {filterLabel}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Count
+            </span>
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-expanded={true}
+              data-testid="gll-dashboard-toggle-btn"
+              className="liquid-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer"
+            >
+              <span>Hide</span>
+              <ChevronUp className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="divide-y divide-slate-900/6 dark:divide-white/8 flex-1">
@@ -187,8 +278,8 @@ export const GllSummaryDashboard = memo(function GllSummaryDashboard({
             <h3 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
               Production Stage Breakdown
             </h3>
-            <span className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
-              Live PC9 Progress
+            <span className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap truncate">
+              {filterLabel ? `${filterLabel} · Live PC9 Progress` : 'Live PC9 Progress'}
             </span>
           </div>
 
