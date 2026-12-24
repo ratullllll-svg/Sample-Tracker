@@ -2,7 +2,12 @@ export type BrandId = 'levis' | 'orbico' | 'liverpool';
 
 export type CategoryId = 'general' | 'proto' | 'gll_lf_ms' | 'cs_sms';
 
-export type StatusFilter = 'all' | 'in_progress' | 'completed' | 'pending';
+export type StatusFilter =
+  | 'all'
+  | 'in_progress'
+  | 'completed'
+  | 'pending'
+  | `stage:${string}`;
 
 export type OrganizeMode =
   | 'date'
@@ -29,12 +34,19 @@ export interface StageDefinition {
   id: string;
   label: string;
   isAwb?: boolean;
+  isReviewDecision?: boolean;
+  isRework?: boolean;
+  hasRemarks?: boolean;
+  subAwbStageId?: string;
+  subShrinkageStageId?: string;
 }
 
 export interface StageProgressEntry {
   checked: boolean;
   date: string;
   updatedBy: string;
+  outcome?: 'approved' | 'rejected' | '';
+  remarks?: string;
 }
 
 export interface SampleItem {

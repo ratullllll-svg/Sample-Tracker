@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { SampleItem } from '../types/sampling';
 import {
   applyBulkEditToSamples,
+  applyCopyTypeToSampleType,
+  buildEmptyStages,
+  buildSampleIdentityKey,
   buildSampleItemsFromDrafts,
   computeGllDashboardStats,
   computeGllSummaryMetrics,
@@ -17,6 +21,8 @@ import {
   getSampleTypeFilterOptions,
   getSeasonFilterOptions,
   getStagesFor,
+  getStatusFilterDisplayLabel,
+  getStatusFilterOptions,
   groupAndOrganizeSamples,
   isDuplicateSample,
   matchesSampleTypeFilter,
@@ -36,7 +42,7 @@ import {
 import { buildExportFileName, buildExportRows } from './excelService';
 import { computeGeneralDashboardStats } from './generalDashboardMetrics';
 
-test('getStagesFor returns 17 stages for Levi’s GLL/LF/MS (starting with Trim Card & Sample & Pattern), 15 for Levi’s Proto, and 13 elsewhere', () => {
+test('getStagesFor returns 17 stages for Levi’s GLL/LF/MS (starting with Trim Card & Sample & Pattern), 20 for Proto workflow, and 13 elsewhere', () => {
   const gllStages = getStagesFor('levis', 'gll_lf_ms');
   assert.equal(gllStages.length, 17);
   assert.deepEqual(
@@ -45,13 +51,15 @@ test('getStagesFor returns 17 stages for Levi’s GLL/LF/MS (starting with Trim 
   );
 
   const protoStages = getStagesFor('levis', 'proto');
-  assert.equal(protoStages.length, 15);
+  assert.equal(protoStages.length, 20);
   assert.equal(protoStages[0].id, 'fabric_inhouse');
+  assert.equal(protoStages[1].id, 'shrinkage_done');
+  assert.equal(getStagesFor('orbico', 'proto').length, 20);
+  assert.equal(getStagesFor('liverpool', 'proto').length, 20);
 
   assert.equal(getStagesFor('levis', 'general').length, 13);
   assert.equal(getStagesFor('orbico', 'general').length, 13);
   assert.equal(getStagesFor('orbico', 'cs_sms').length, 13);
-  assert.equal(getStagesFor('liverpool', 'proto').length, 13);
 });
 
 test('detectBrandAndCategory routes Buyer and Sample Type into the exact Brand & Sub-Category without false-positive substring matches', () => {
@@ -121,11 +129,11 @@ test('normalizeExcelDate and parseQtyValue handle Excel serials, string serials,
 test('getItemProgress and getNextStage compute exact counts and next unchecked stage', () => {
   const seeds = createSeedItems();
   const firstLevis = seeds.find((i) => i.id === 'lev-gen-1')!;
-  assert.deepEqual(getItemProgress(firstLevis), { done: 3, total: 13, pct: 23 });
+  assert.deepEqual(getItemProgress(firstLevis), { done: 3, total: 12, pct: 25 });
   assert.equal(getNextStage(firstLevis)?.id, 'sewing_input');
 
   const completedLiverpool = seeds.find((i) => i.id === 'liv-gen-1')!;
-  assert.deepEqual(getItemProgress(completedLiverpool), { done: 13, total: 13, pct: 100 });
+  assert.deepEqual(getItemProgress(completedLiverpool), { done: 12, total: 12, pct: 100 });
   assert.equal(getNextStage(completedLiverpool), null);
 });
 
@@ -134,14 +142,14 @@ test('computeGllSummaryMetrics computes all 16 live KPIs including Trim Card and
   const metrics = computeGllSummaryMetrics(seeds);
   const byId = Object.fromEntries(metrics.map((m) => [m.id, m.val]));
 
-  assert.equal(metrics.length, 16);
+  assert.equal(metrics.length, 18);
   assert.deepEqual(
     metrics.slice(0, 4).map((m) => m.id),
     ['total_pc9', 'trim_card', 'sample_and_pattern', 'fabric_inhouse'],
   );
   assert.equal(byId.total_pc9, 4);
-  assert.equal(byId.trim_card, 4);
-  assert.equal(byId.sample_and_pattern, 3);
+  assert.equal(byId.trim_card, 3);
+  assert.equal(byId.sample_and_pattern, 2);
   assert.equal(byId.fabric_inhouse, 4);
   assert.equal(byId.shrinkage_done, 4);
   assert.equal(byId.cutting_complete, 3);
@@ -150,6 +158,8 @@ test('computeGllSummaryMetrics computes all 16 live KPIs including Trim Card and
   assert.equal(byId.in_sewing, 1);
   assert.equal(byId.sewing_pending, 1);
   assert.equal(byId.wash_receive, 1);
+  assert.equal(byId.fit_approved, 0);
+  assert.equal(byId.fit_rejected, 0);
   assert.equal(byId.ready_to_send, 1);
 });
 
@@ -354,7 +364,7 @@ test('computeGllDashboardStats computes KPI cards, ready percentage, and bar cha
   assert.equal(stats.sewingPending, 1);
   assert.equal(stats.readyToSend, 1);
   assert.equal(stats.readyPct, 25);
-  assert.equal(stats.stageMetrics.length, 15);
+  assert.equal(stats.stageMetrics.length, 17);
   assert.deepEqual(stats.axisTicks, [0, 1, 2, 3, 4]);
 
   const emptyStats = computeGllDashboardStats([]);
@@ -413,7 +423,12 @@ test('groupAndOrganizeSamples organizes samples chronologically date-wise and su
   const typeGroups = groupAndOrganizeSamples(mixed, 'sample_type');
   assert.deepEqual(
     typeGroups.map((g) => g.label),
-    ['GLL Sample', 'LF Sample', 'MS Sample'],
+    [
+      'GLL Sample',
+      'GLL Sample — GD PD Copy',
+      'LF Sample — Cluster Copy',
+      'MS Sample — Cluster Copy',
+    ],
   );
 
   const customGroups = groupAndOrganizeSamples(mixed, 'custom');
@@ -551,9 +566,12 @@ test('getSampleTypeFilterOptions provides category-specific presets, accurate co
       ['all', 10],
       ['merchant', 1],
       ['test', 1],
+      ['retest', 0],
       ['sealer', 1],
       ['fit', 1],
       ['development', 5],
+      ['sample_copy', 0],
+      ['counter', 0],
       ['exact:ft/fdu sample', 1],
     ],
   );
@@ -574,8 +592,14 @@ test('getSampleTypeFilterOptions provides category-specific presets, accurate co
     [
       ['all', 4],
       ['gll', 2],
+      ['gll_gd_pd', 1],
+      ['gll_cluster', 0],
       ['lf', 1],
+      ['lf_gd_pd', 0],
+      ['lf_cluster', 1],
       ['ms', 1],
+      ['gd_pd_copy', 1],
+      ['cluster_copy', 2],
     ],
   );
 
@@ -861,3 +885,516 @@ test('lightweight mobile budgets & paginateSampleGroups bound initial cards whil
   assert.equal(pageAll.hasMore, false);
   assert.equal(pageAll.groups[1].items.length, 2);
 });
+
+test('status filter includes category-specific sampling stages and filters matching samples', () => {
+  const seeds = createSeedItems();
+
+  // General Sampling with only Dev samples omits stage:awb, and includes it when a Sealer/Fit sample exists
+  const genDevOptions = getStatusFilterOptions(seeds, 'levis', 'general');
+  assert.ok(!genDevOptions.some((o) => o.key === 'stage:awb'));
+  const sealerWithAwb = {
+    ...seeds[0],
+    id: 'lev-sealer-filter-check',
+    sampleType: 'Sealer Sample',
+    stages: buildEmptyStages('levis', 'general', 'Sealer Sample'),
+  };
+  const genOptions = getStatusFilterOptions([...seeds, sealerWithAwb], 'levis', 'general');
+  const genKeys = genOptions.map((o) => o.key);
+  assert.ok(genKeys.includes('all'));
+  assert.ok(genKeys.includes('in_progress'));
+  assert.ok(genKeys.includes('pending'));
+  assert.ok(genKeys.includes('completed'));
+  assert.ok(genKeys.includes('stage:fabric_inhouse'));
+  assert.ok(genKeys.includes('stage:cutting_status'));
+  assert.ok(genKeys.includes('stage:awb'));
+  assert.ok(!genKeys.includes('stage:trim_card'));
+
+  const cuttingOpt = genOptions.find((o) => o.key === 'stage:cutting_status')!;
+  assert.equal(cuttingOpt.label, 'Cutting Complete');
+  const cuttingFiltered = filterSamples(seeds, 'levis', 'general', '', 'stage:cutting_status');
+  assert.equal(cuttingFiltered.length, cuttingOpt.count);
+  assert.ok(cuttingFiltered.every((item) => item.stages.cutting_status?.checked));
+
+  const fabricOpt = genOptions.find((o) => o.key === 'stage:fabric_inhouse')!;
+  assert.equal(fabricOpt.label, 'Fabric In-House');
+  const fabricFiltered = filterSamples(seeds, 'levis', 'general', '', 'stage:fabric_inhouse');
+  assert.equal(fabricFiltered.length, fabricOpt.count);
+  assert.ok(fabricFiltered.every((item) => item.stages.fabric_inhouse?.checked));
+
+  // All Stages Complete label & match
+  const allCompleteOpt = genOptions.find((o) => o.key === 'completed')!;
+  assert.equal(allCompleteOpt.label, 'All Stages Complete');
+  assert.equal(
+    getStatusFilterDisplayLabel('completed', 'levis', 'general'),
+    'All Stages Complete',
+  );
+  assert.equal(
+    getStatusFilterDisplayLabel('stage:cutting_status', 'levis', 'general'),
+    'Cutting Complete',
+  );
+
+  // GLL, LF & MS includes Trim Card & Fit Review
+  const gllOptions = getStatusFilterOptions(seeds, 'levis', 'gll_lf_ms');
+  assert.ok(gllOptions.some((o) => o.key === 'stage:trim_card'));
+  assert.ok(gllOptions.some((o) => o.key === 'stage:sample_and_pattern'));
+  assert.ok(gllOptions.some((o) => o.key === 'stage:fit_review'));
+  assert.ok(gllOptions.some((o) => o.key === 'stage:finish_review'));
+});
+
+test('Levi’s, Orbico & Liverpool General Sealer & Fit samples use conditional Fit/Finish Review stages without Shrinkage', () => {
+  for (const brand of ['levis', 'orbico', 'liverpool'] as const) {
+    for (const sampleType of ['Sealer Sample', 'Fit Sample', 'H127 2nd Fit Type']) {
+      const stagesMap = buildEmptyStages(brand, 'general', sampleType);
+      const item: SampleItem = {
+        ...createSeedItems()[0],
+        id: `${brand}_${sampleType}`,
+        brand,
+        category: 'general',
+        sampleType,
+        stages: stagesMap,
+      };
+
+      // Pre-review: 10 stages (no Shrinkage Done, stops at Fit / Finish Review)
+      const preStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+      assert.equal(preStages.length, 10);
+      assert.ok(!preStages.some((s) => s.id === 'shrinkage_done'));
+      assert.equal(preStages[0].label, 'Fabric In-House');
+      assert.equal(preStages[1].label, 'Cutting Complete');
+      assert.equal(preStages[3].label, 'Sewing Complete');
+      assert.equal(preStages[8].id, 'ready_for_review');
+      assert.equal(preStages[9].id, 'fit_finish_review');
+      assert.deepEqual(getItemProgress(item), { done: 0, total: 10, pct: 0 });
+      assert.equal(getNextStage(item)?.id, 'fabric_inhouse');
+
+      // Rejected at Fit / Finish Review: no further stages, nextStage null, NOT completed
+      item.stages.fit_finish_review = {
+        checked: true,
+        date: '2026-12-23T10:00',
+        updatedBy: 'Ratul',
+        outcome: 'rejected',
+        remarks: 'Shade slightly dark',
+      };
+      assert.equal(
+        getStagesFor(item.brand, item.category, item.sampleType, item.stages).length,
+        10,
+      );
+      assert.equal(getNextStage(item), null);
+
+      // Approved at Fit / Finish Review: unlocks Ready to Send, Sending Date (sub AWB), and AWB/Sent -> 13 stages
+      item.stages.fit_finish_review = {
+        checked: true,
+        date: '2026-12-23T10:05',
+        updatedBy: 'Ratul',
+        outcome: 'approved',
+        remarks: 'Fit approved',
+      };
+      const approvedStages = getStagesFor(
+        item.brand,
+        item.category,
+        item.sampleType,
+        item.stages,
+      );
+      assert.equal(approvedStages.length, 13);
+      assert.equal(approvedStages[10].id, 'ready_to_send');
+      assert.equal(approvedStages[11].id, 'sending_date');
+      assert.equal(approvedStages[11].subAwbStageId, 'awb');
+      assert.equal(approvedStages[12].id, 'awb');
+      assert.equal(approvedStages[12].label, 'AWB / Sent');
+    }
+  }
+
+  // Standard Development Sample in General Sampling keeps Shrinkage Done and omits AWB (12 stages)
+  const devStages = getStagesFor('levis', 'general', 'Development Sample', buildEmptyStages('levis', 'general', 'Development Sample'));
+  assert.equal(devStages.length, 12);
+  assert.ok(devStages.some((s) => s.id === 'shrinkage_done'));
+  assert.ok(!devStages.some((s) => s.id === 'awb'));
+
+  // Proto Fit Sample keeps Proto workflow (NOT General Sealer & Fit)
+  const protoFitStages = getStagesFor('levis', 'proto', 'Fit Sample', buildEmptyStages('levis', 'proto', 'Fit Sample'));
+  assert.equal(protoFitStages.length, 15);
+  assert.ok(protoFitStages.some((s) => s.id === 'shrinkage_done'));
+
+  // Status filter includes Fit / Finish Review and excludes Rejected from All Stages Complete
+  const rejectedSealer: SampleItem = {
+    ...createSeedItems()[0],
+    id: 'sealer-rej-1',
+    brand: 'levis',
+    category: 'general',
+    sampleType: 'Sealer Sample',
+    stages: {
+      ...buildEmptyStages('levis', 'general', 'Sealer Sample'),
+      fabric_inhouse: { checked: true, date: '2026-12-23T08:00', updatedBy: 'Ratul' },
+      cutting_status: { checked: true, date: '2026-12-23T08:10', updatedBy: 'Ratul' },
+      sewing_input: { checked: true, date: '2026-12-23T08:20', updatedBy: 'Ratul' },
+      sewing_output: { checked: true, date: '2026-12-23T08:30', updatedBy: 'Ratul' },
+      wash_sent: { checked: true, date: '2026-12-23T08:40', updatedBy: 'Ratul' },
+      wash_completed: { checked: true, date: '2026-12-23T08:50', updatedBy: 'Ratul' },
+      wash_received: { checked: true, date: '2026-12-23T09:00', updatedBy: 'Ratul' },
+      in_finishing: { checked: true, date: '2026-12-23T09:10', updatedBy: 'Ratul' },
+      ready_for_review: { checked: true, date: '2026-12-23T09:20', updatedBy: 'Ratul' },
+      fit_finish_review: {
+        checked: true,
+        date: '2026-12-23T09:30',
+        updatedBy: 'Ratul',
+        outcome: 'rejected',
+      },
+    },
+  };
+  const statusOpts = getStatusFilterOptions([rejectedSealer], 'levis', 'general');
+  assert.ok(statusOpts.some((o) => o.key === 'stage:fit_finish_review' && o.count === 1));
+  assert.equal(filterSamples([rejectedSealer], 'levis', 'general', '', 'completed').length, 0);
+  assert.equal(filterSamples([rejectedSealer], 'levis', 'general', '', 'stage:fit_finish_review').length, 1);
+});
+
+test('Levi’s, Orbico & Liverpool Proto samples follow Fit Review, rework loop on Reject, and direct dispatch on Approve', () => {
+  for (const brand of ['levis', 'orbico', 'liverpool'] as const) {
+    for (const sampleType of ['On-Site Proto', 'Onsite Proto', 'Proto', 'First Proto', '1st Proto', 'Onsite Porto']) {
+      const stagesMap = buildEmptyStages(brand, 'proto', sampleType);
+      assert.equal(Object.keys(stagesMap).length, 20);
+
+      const item: SampleItem = {
+        ...createSeedItems()[0],
+        id: `${brand}_proto_${sampleType}`,
+        brand,
+        category: 'proto',
+        sampleType,
+        stages: stagesMap,
+      };
+
+      // Pre-review: 11 stages (10 production w/ Shrinkage Done + Fit Review)
+      const preStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+      assert.equal(preStages.length, 11);
+      assert.ok(preStages.some((s) => s.id === 'shrinkage_done'));
+      assert.equal(preStages[0].id, 'fabric_inhouse');
+      assert.equal(preStages[1].id, 'shrinkage_done');
+      assert.equal(preStages[2].label, 'Cutting Complete');
+      assert.equal(preStages[4].label, 'Sewing Complete');
+      assert.equal(preStages[9].id, 'ready_for_review');
+      assert.equal(preStages[10].id, 'fit_review');
+      assert.equal(preStages[10].isReviewDecision, true);
+      assert.equal(preStages[10].hasRemarks, true);
+      assert.deepEqual(getItemProgress(item), { done: 0, total: 11, pct: 0 });
+
+      // Approved directly: skips rework stages -> 14 stages (11 pre + Ready to Send + Sending Date + AWB/Sent)
+      item.stages.fit_review = {
+        checked: true,
+        date: '2026-12-24T10:00',
+        updatedBy: 'Ratul',
+        outcome: 'approved',
+        remarks: 'Direct fit ok',
+      };
+      const directStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+      assert.equal(directStages.length, 14);
+      assert.ok(!directStages.some((s) => s.id === 're_sewing'));
+      assert.equal(directStages[11].id, 'ready_to_send');
+      assert.equal(directStages[12].id, 'sending_date');
+      assert.equal(directStages[12].subAwbStageId, 'awb');
+      assert.equal(directStages[13].id, 'awb');
+      assert.equal(directStages[13].label, 'AWB / Sent');
+
+      // Rejected at Fit Review: shows 6 rework stages -> 17 stages, NO dispatch stages yet
+      for (const s of preStages.slice(0, 10)) {
+        item.stages[s.id] = { checked: true, date: '2026-12-24T09:00', updatedBy: 'Ratul' };
+      }
+      item.stages.fit_review = {
+        checked: true,
+        date: '2026-12-24T10:05',
+        updatedBy: 'Ratul',
+        outcome: 'rejected',
+        remarks: 'Leg length tight',
+      };
+      const reworkStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+      assert.equal(reworkStages.length, 17);
+      assert.deepEqual(
+        reworkStages.slice(11).map((s) => s.id),
+        [
+          're_sewing',
+          're_wash_sent',
+          're_wash_received',
+          're_finishing',
+          're_ready_for_review',
+          're_fit_approved',
+        ],
+      );
+      assert.ok(!reworkStages.some((s) => s.id === 'ready_to_send'));
+      assert.equal(getNextStage(item)?.id, 're_sewing');
+
+      // After completing rework through Fit Approved -> unlocks dispatch (20 total stages)
+      for (const s of reworkStages.slice(11)) {
+        item.stages[s.id] = { checked: true, date: '2026-12-24T11:00', updatedBy: 'Ratul' };
+      }
+      const postReworkStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+      assert.equal(postReworkStages.length, 20);
+      assert.equal(postReworkStages[17].id, 'ready_to_send');
+      assert.equal(postReworkStages[18].id, 'sending_date');
+      assert.equal(postReworkStages[18].subAwbStageId, 'awb');
+      assert.equal(postReworkStages[19].id, 'awb');
+      assert.equal(getNextStage(item)?.id, 'ready_to_send');
+
+      // Unique stage labels ensure Excel export never overwrites columns
+      const uniqueLabels = new Set(postReworkStages.map((s) => s.label));
+      assert.equal(uniqueLabels.size, postReworkStages.length);
+
+      // Export includes Fit Review outcome & remarks
+      const rows = buildExportRows([item], brand, 'proto');
+      assert.equal(rows.length, 1);
+      assert.ok(String(rows[0]['Fit Review']).includes('Rejected'));
+      assert.ok(String(rows[0]['Fit Review']).includes('Leg length tight'));
+    }
+  }
+});
+
+test('Levi’s GLL/LF GD PD Copy & Cluster Copy stay totally separate, GD PD uses 20-stage Fit Review + rework loop without Finish Review, and Cluster/MS have no Fit Review', () => {
+  const gdPdKey = buildSampleIdentityKey('levis', 'gll_lf_ms', '00501-9901', 'GLL Sample — GD PD Copy');
+  const clusterKey = buildSampleIdentityKey('levis', 'gll_lf_ms', '00501-9901', 'GLL Sample — Cluster Copy');
+  assert.notEqual(gdPdKey, clusterKey);
+
+  assert.equal(applyCopyTypeToSampleType('MS Sample', 'gd_pd_copy'), 'MS Sample — Cluster Copy');
+  assert.equal(applyCopyTypeToSampleType('MS Sample', 'cluster_copy'), 'MS Sample — Cluster Copy');
+
+  const existingGdPd: SampleItem = {
+    ...createSeedItems()[0],
+    id: 'gll-gdpd-1',
+    brand: 'levis',
+    category: 'gll_lf_ms',
+    pc5: '00501',
+    pc9: '00501-9901',
+    sampleType: 'GLL Sample — GD PD Copy',
+    stages: buildEmptyStages('levis', 'gll_lf_ms', 'GLL Sample — GD PD Copy'),
+  };
+  assert.equal(
+    isDuplicateSample('levis', 'gll_lf_ms', '00501-9901', [existingGdPd], 'GLL Sample — GD PD Copy'),
+    true,
+  );
+  assert.equal(
+    isDuplicateSample('levis', 'gll_lf_ms', '00501-9901', [existingGdPd], 'GLL Sample — Cluster Copy'),
+    false,
+  );
+
+  const reqRows = [
+    ['Buyer:', "Levi's", 'Season:', 'H127'],
+    ['Category', 'PC5', 'PC9', 'Color / Finish', 'Sample Type', 'Qty', 'Deadline'],
+    ['GLL, LF & MS Sampling', '00501', '00501-9901', 'Indigo Rinse', 'GLL Sample', 4, '20-May-26'],
+    ['GLL, LF & MS Sampling', '00505', '00505-9902', 'Black Rinse', 'MS Sample', 2, '21-May-26'],
+  ];
+  const parsedCluster = parseRequisitionRows(
+    reqRows,
+    [existingGdPd],
+    'Ratul',
+    '2026-12-24T10:00',
+    'Sheet1',
+    'Levis_GLL_Cluster_Copy_H127.xlsx',
+  );
+  assert.equal(parsedCluster.detectedCopyType, 'cluster_copy');
+  assert.equal(parsedCluster.reviewDrafts[0].sampleType, 'GLL Sample — Cluster Copy');
+  assert.equal(parsedCluster.reviewDrafts[0].isDuplicate, false);
+  assert.equal(parsedCluster.reviewDrafts[1].sampleType, 'MS Sample — Cluster Copy');
+
+  for (const sampleType of ['GLL Sample — GD PD Copy', 'LF Sample — GD PD Copy']) {
+    const stagesMap = buildEmptyStages('levis', 'gll_lf_ms', sampleType);
+    assert.equal(Object.keys(stagesMap).length, 20);
+    assert.ok(!('finish_review' in stagesMap));
+
+    const item: SampleItem = {
+      ...existingGdPd,
+      id: `gdpd_${sampleType}`,
+      sampleType,
+      stages: stagesMap,
+    };
+
+    const pre = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+    assert.equal(pre.length, 11);
+    assert.equal(pre[0].id, 'fabric_inhouse');
+    assert.equal(pre[0].subShrinkageStageId, 'shrinkage_done');
+    assert.equal(pre[1].id, 'shrinkage_done');
+    assert.equal(pre[10].id, 'fit_review');
+    assert.equal(pre[10].isReviewDecision, true);
+    assert.ok(!pre.some((s) => s.id === 'finish_review'));
+
+    item.stages.fit_review = {
+      checked: true,
+      date: '2026-12-24T11:00',
+      updatedBy: 'Ratul',
+      outcome: 'approved',
+      remarks: 'GD PD approved',
+    };
+    const direct = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+    assert.equal(direct.length, 14);
+    assert.ok(!direct.some((s) => s.id === 're_sewing'));
+    assert.equal(direct[11].id, 'ready_to_send');
+    assert.equal(direct[12].id, 'sending_date');
+    assert.equal(direct[12].subAwbStageId, 'awb');
+    assert.equal(direct[13].id, 'awb');
+
+    item.stages.fit_review = {
+      checked: true,
+      date: '2026-12-24T11:05',
+      updatedBy: 'Ratul',
+      outcome: 'rejected',
+      remarks: 'Waistband tight',
+    };
+    const rework = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+    assert.equal(rework.length, 17);
+    assert.ok(!rework.some((s) => s.id === 'ready_to_send'));
+    assert.deepEqual(
+      rework.slice(11).map((s) => s.id),
+      ['re_sewing', 're_wash_sent', 're_wash_received', 're_finishing', 're_ready_for_review', 're_fit_approved'],
+    );
+
+    for (const s of rework.slice(11)) {
+      item.stages[s.id] = { checked: true, date: '2026-12-24T12:00', updatedBy: 'Ratul' };
+    }
+    const postRework = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+    assert.equal(postRework.length, 20);
+    assert.equal(postRework[17].id, 'ready_to_send');
+    assert.equal(postRework[19].id, 'awb');
+
+    const uniqueLabels = new Set(postRework.map((s) => s.label));
+    assert.equal(uniqueLabels.size, postRework.length);
+  }
+
+  for (const sampleType of ['GLL Sample — Cluster Copy', 'LF Sample — Cluster Copy', 'MS Sample', 'MS Sample — Cluster Copy']) {
+    const stagesMap = buildEmptyStages('levis', 'gll_lf_ms', sampleType);
+    assert.equal(Object.keys(stagesMap).length, 15);
+    assert.ok(!('fit_review' in stagesMap));
+    assert.ok(!('finish_review' in stagesMap));
+    assert.ok(!('re_sewing' in stagesMap));
+
+    const clusterStages = getStagesFor('levis', 'gll_lf_ms', sampleType, stagesMap);
+    assert.equal(clusterStages.length, 15);
+    assert.equal(clusterStages.find((s) => s.id === 'fabric_inhouse')?.subShrinkageStageId, 'shrinkage_done');
+    assert.equal(clusterStages.find((s) => s.id === 'sending_date')?.subAwbStageId, 'awb');
+  }
+
+  const clusterItem: SampleItem = {
+    ...existingGdPd,
+    id: 'ms-cluster-1',
+    pc9: '00505-9902',
+    sampleType: 'MS Sample — Cluster Copy',
+    stages: buildEmptyStages('levis', 'gll_lf_ms', 'MS Sample — Cluster Copy'),
+  };
+  const clusterMetrics = computeGllSummaryMetrics([clusterItem]);
+  assert.ok(!clusterMetrics.some((m) => m.id === 'fit_review'));
+  assert.ok(!clusterMetrics.some((m) => m.id === 'finish_review'));
+
+  const gdPdMetrics = computeGllSummaryMetrics([
+    {
+      ...existingGdPd,
+      stages: {
+        ...existingGdPd.stages,
+        fit_review: {
+          checked: true,
+          date: '2026-12-24T11:05',
+          updatedBy: 'Ratul',
+          outcome: 'rejected',
+          remarks: 'Inseam short',
+        },
+      },
+    },
+  ]);
+  assert.ok(!gdPdMetrics.some((m) => m.id === 'finish_review'));
+  assert.equal(gdPdMetrics.find((m) => m.id === 'fit_rejected')?.val, 1);
+
+  const statusOpts = getStatusFilterOptions([existingGdPd, clusterItem], 'levis', 'gll_lf_ms');
+  assert.ok(statusOpts.some((o) => o.key === 'stage:re_sewing'));
+  assert.ok(statusOpts.some((o) => o.key === 'stage:re_fit_approved'));
+
+  const exported = buildExportRows(
+    [
+      {
+        ...existingGdPd,
+        stages: {
+          ...existingGdPd.stages,
+          fit_review: {
+            checked: true,
+            date: '2026-12-24T11:05',
+            updatedBy: 'Ratul',
+            outcome: 'rejected',
+            remarks: 'Inseam short',
+          },
+        },
+      },
+      clusterItem,
+    ],
+    'levis',
+    'gll_lf_ms',
+  );
+  assert.equal(exported.length, 2);
+  const gdPdRow = exported.find((r) => r.PC9 === '00501-9901')!;
+  const clusterRow = exported.find((r) => r.PC9 === '00505-9902')!;
+  assert.equal(gdPdRow['Copy Type'], 'GD PD Copy');
+  assert.ok(String(gdPdRow['Fit Review']).includes('Rejected'));
+  assert.ok(String(gdPdRow['Fit Review']).includes('Inseam short'));
+  assert.equal(gdPdRow['Trim Card'], 'N/A');
+  assert.equal(clusterRow['Copy Type'], 'Cluster Copy');
+  assert.equal(clusterRow['Fit Review'], 'N/A');
+  assert.equal(clusterRow['Resewing'], 'N/A');
+});
+
+test('Levi’s, Orbico & Liverpool General Sampling Merchant, Test, Retest, Development, Sample Copy & Counter samples omit AWB stage across stages, dashboard, and Excel export', () => {
+  const noAwbTypes = [
+    'Merchant Sample',
+    'Test Sample',
+    'Retest Sample',
+    'Development Sample',
+    'Sample Copy',
+    'Counter Sample',
+  ];
+
+  for (const brand of ['levis', 'orbico', 'liverpool'] as const) {
+    for (const sampleType of noAwbTypes) {
+      const stagesMap = buildEmptyStages(brand, 'general', sampleType);
+      assert.equal(Object.keys(stagesMap).length, 12);
+      assert.ok(!('awb' in stagesMap));
+      assert.equal(stagesMap.sending_date.checked, false);
+
+      const activeStages = getStagesFor(brand, 'general', sampleType, stagesMap);
+      assert.equal(activeStages.length, 12);
+      assert.ok(!activeStages.some((s) => s.id === 'awb'));
+      assert.equal(activeStages[activeStages.length - 1].id, 'sending_date');
+
+      const completedStages: SampleItem['stages'] = {};
+      for (const s of activeStages) {
+        completedStages[s.id] = { checked: true, date: '2026-12-24T11:00', updatedBy: 'Ratul' };
+      }
+      const item: SampleItem = {
+        ...createSeedItems()[0],
+        id: `${brand}_${sampleType}`,
+        brand,
+        category: 'general',
+        sampleType,
+        awbNumber: '',
+        stages: completedStages,
+      };
+      assert.deepEqual(getItemProgress(item), { done: 12, total: 12, pct: 100 });
+      assert.equal(getNextStage(item), null);
+    }
+
+    // Other categories (Proto / CS/SMS / GLL) must STILL keep AWB
+    const otherCat = brand === 'levis' ? 'gll_lf_ms' : 'cs_sms';
+    const otherStages = getStagesFor(brand, otherCat, 'Sample Copy');
+    assert.ok(otherStages.some((s) => s.id === 'awb'));
+    assert.ok(getStagesFor(brand, 'proto', 'Proto Sample').some((s) => s.id === 'awb'));
+  }
+
+  // Dashboard omits AWB stage bar & AWB Recorded when only General no-AWB samples are scoped
+  const devItem: SampleItem = {
+    ...createSeedItems()[0],
+    id: 'gen-noawb-dash',
+    brand: 'orbico',
+    category: 'general',
+    sampleType: 'Counter Sample',
+    awbNumber: '',
+    stages: buildEmptyStages('orbico', 'general', 'Counter Sample'),
+  };
+  const noAwbDash = computeGeneralDashboardStats([devItem], 'orbico', 'general');
+  assert.ok(!noAwbDash.stageBreakdown.some((s) => s.id === 'awb'));
+  assert.ok(!noAwbDash.summaryMetrics.some((m) => m.id === 'awb_recorded'));
+
+  // Excel export omits AWB stage column when exporting General no-AWB samples
+  const exportedNoAwb = buildExportRows([devItem], 'orbico', 'general');
+  assert.equal(exportedNoAwb.length, 1);
+  assert.equal(exportedNoAwb[0].AWB, 'N/A');
+  assert.ok('Sending Date' in exportedNoAwb[0]);
+});
+

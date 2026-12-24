@@ -38,7 +38,7 @@ function makeSample(overrides: {
     color: 'Indigo',
     fabric: 'Denim',
     faCode: 'FA-1',
-    sampleType: 'Fit Sample',
+    sampleType: 'Development Sample',
     size: '32',
     qty: 3,
     deadline: '2026-12-20',

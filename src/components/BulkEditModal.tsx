@@ -6,6 +6,7 @@ import {
   BRAND_ORDER,
   DEFAULT_SEASON_PRESETS,
   extractFaCode,
+  isGeneralNoAwbSample,
   resolveSampleSeason,
   type BulkEditSamplePatch,
 } from '../utils/samplingDomain';
@@ -38,6 +39,9 @@ const SAMPLE_TYPE_SUGGESTIONS = [
   'Development Sample',
   'Merchant Sample',
   'Test Sample',
+  'Retest Sample',
+  'Sample Copy',
+  'Counter Sample',
   'Sealer Sample',
   'Fit Sample',
   'FT/FDU Sample',
@@ -570,7 +574,9 @@ export function BulkEditModal({
               <div>
                 {renderFieldLabel(
                   'bulk-edit-awb',
-                  'AWB Number',
+                  selectedItems.every((i) => isGeneralNoAwbSample(i.brand, i.category, i.sampleType))
+                    ? 'AWB Number (Not required)'
+                    : 'AWB Number',
                   'awbNumber',
                   summary.awbNumber.mixedHint,
                 )}

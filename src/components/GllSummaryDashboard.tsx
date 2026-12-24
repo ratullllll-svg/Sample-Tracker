@@ -20,12 +20,14 @@ function getBarColorClass(metric: GllMetric): string {
       return 'bg-cyan-600/85 dark:bg-cyan-400/85';
     case 'cutting_pending':
     case 'sewing_pending':
+    case 'fit_rejected':
       return 'bg-amber-500/85 dark:bg-amber-400/85';
     case 'in_sewing':
     case 'wash_receive':
       return 'bg-sky-500/85 dark:bg-sky-400/85';
     case 'cutting_complete':
     case 'sewing_complete':
+    case 'fit_approved':
     case 'ready_to_send':
       return 'bg-emerald-500/85 dark:bg-emerald-400/85';
     default:
@@ -37,10 +39,12 @@ function getBaselineTickClass(metric: GllMetric): string {
   switch (metric.id) {
     case 'cutting_pending':
     case 'sewing_pending':
+    case 'fit_rejected':
       return 'bg-amber-500/60';
     case 'in_sewing':
     case 'wash_receive':
       return 'bg-sky-500/60';
+    case 'fit_approved':
     case 'ready_to_send':
       return 'bg-emerald-500/70';
     default:

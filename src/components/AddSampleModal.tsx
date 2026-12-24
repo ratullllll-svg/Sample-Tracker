@@ -2,11 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { FileUp, Loader2, X } from 'lucide-react';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import {
+  applyCopyTypeToSampleType,
   BRANDS,
   BRAND_ORDER,
   DEFAULT_SEASON_PRESETS,
+  detectGllLfCopyType,
   extractFaCode,
+  isGeneralNoAwbSample,
+  isGllOrLfSampleType,
+  isMsSampleType,
   normalizeSeasonLabel,
+  type GllLfCopyType,
 } from '../utils/samplingDomain';
 import { extractDhlAwbFromPdfFile } from '../utils/dhlPdfReader';
 
@@ -99,7 +105,13 @@ export function AddSampleModal({
       setColor('');
       setFabric('');
       setFaCode('');
-      setSampleType('Development Sample');
+      setSampleType(
+        defaultBrand === 'levis' && defaultCategory === 'gll_lf_ms'
+          ? 'GLL Sample — GD PD Copy'
+          : defaultCategory === 'proto'
+            ? 'Proto Sample'
+            : 'Development Sample',
+      );
       setSeason('');
       setSize('32X32');
       setQty('4');
@@ -142,10 +154,38 @@ export function AddSampleModal({
   const handleBrandChange = (nextBrand: BrandId) => {
     setBrand(nextBrand);
     const validCategories = BRANDS[nextBrand].categories;
-    if (!validCategories.some((c) => c.id === category)) {
-      setCategory(validCategories[0].id);
+    const nextCategory = validCategories.some((c) => c.id === category)
+      ? category
+      : validCategories[0].id;
+    setCategory(nextCategory);
+    if (!isEditing && nextBrand === 'levis' && nextCategory === 'gll_lf_ms') {
+      if (!isGllOrLfSampleType(sampleType) && !isMsSampleType(sampleType)) {
+        setSampleType('GLL Sample — GD PD Copy');
+      }
     }
   };
+
+  const handleCategoryChange = (nextCategory: CategoryId) => {
+    setCategory(nextCategory);
+    if (!isEditing) {
+      if (brand === 'levis' && nextCategory === 'gll_lf_ms') {
+        if (!isGllOrLfSampleType(sampleType) && !isMsSampleType(sampleType)) {
+          setSampleType('GLL Sample — GD PD Copy');
+        }
+      } else if (nextCategory === 'proto' && (sampleType === 'Development Sample' || sampleType.includes('GLL Sample'))) {
+        setSampleType('Proto Sample');
+      }
+    }
+  };
+
+  const isLevisGllLfMs = brand === 'levis' && category === 'gll_lf_ms';
+  const isMsSelected = isLevisGllLfMs && isMsSampleType(sampleType);
+  const isGllOrLfSelected = isLevisGllLfMs && isGllOrLfSampleType(sampleType);
+  const isGeneralNoAwb = isGeneralNoAwbSample(brand, category, sampleType);
+  const hideAwbField = isGeneralNoAwb && !(isEditing && awbNumber.trim());
+  const currentCopyType: GllLfCopyType = isMsSelected
+    ? 'cluster_copy'
+    : detectGllLfCopyType(sampleType);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +201,16 @@ export function AddSampleModal({
 
     const cleanFabric = fabric.trim();
     const cleanFa = faCode.trim() || extractFaCode(cleanFabric);
+    const rawType = sampleType.trim() || (isLevisGllLfMs ? 'GLL Sample — GD PD Copy' : 'Development Sample');
+    const resolvedSampleType =
+      isLevisGllLfMs && isMsSampleType(rawType)
+        ? applyCopyTypeToSampleType(rawType, 'cluster_copy')
+        : rawType;
+
+    const resolvedAwb =
+      isGeneralNoAwbSample(brand, category, resolvedSampleType) && !(isEditing && awbNumber.trim())
+        ? ''
+        : awbNumber.trim();
 
     onSubmit(
       {
@@ -172,13 +222,13 @@ export function AddSampleModal({
         color: color.trim(),
         fabric: cleanFabric,
         faCode: cleanFa || 'N/A',
-        sampleType: sampleType.trim() || 'Development Sample',
+        sampleType: resolvedSampleType,
         season: normalizeSeasonLabel(season),
         size: size.trim() || '32X32',
         qty: parsedQty,
         deadline: deadline.trim() || 'TBD',
         merchandiser: merchandiser.trim() || defaultMerchandiser || 'Team',
-        awbNumber: awbNumber.trim(),
+        awbNumber: resolvedAwb,
       },
       editingItem?.id,
     );
@@ -250,7 +300,7 @@ export function AddSampleModal({
               <select
                 id="add-category"
                 value={category}
-                onChange={(e) => setCategory(e.target.value as CategoryId)}
+                onChange={(e) => handleCategoryChange(e.target.value as CategoryId)}
                 className={`${INPUT_CLS} font-medium`}
               >
                 {categories.map((cat) => (
@@ -347,53 +397,69 @@ export function AddSampleModal({
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label htmlFor="add-awb" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  AWB Number (Optional)
-                </label>
-                <button
-                  type="button"
-                  disabled={pdfExtracting}
-                  onClick={() => pdfInputRef.current?.click()}
-                  data-testid="modal-upload-dhl-pdf-btn"
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              {hideAwbField ? (
+                <div
+                  data-testid="add-sample-no-awb-note"
+                  className="h-full rounded-xl border border-slate-900/10 dark:border-white/12 bg-slate-900/[0.025] dark:bg-white/[0.04] px-3 py-2 flex flex-col justify-center"
                 >
-                  {pdfExtracting ? (
-                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <FileUp className="w-3 h-3" aria-hidden="true" />
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    AWB Stage Not Required
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    This General Sampling type finishes at Sending Date (no AWB stage).
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="add-awb" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      AWB Number (Optional)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={pdfExtracting}
+                      onClick={() => pdfInputRef.current?.click()}
+                      data-testid="modal-upload-dhl-pdf-btn"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      {pdfExtracting ? (
+                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <FileUp className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>{pdfExtracting ? 'Reading PDF...' : 'Upload DHL PDF'}</span>
+                    </button>
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      onChange={handleModalDhlPdf}
+                      data-testid="modal-dhl-pdf-input"
+                      aria-label="Upload DHL AWB PDF"
+                      className="hidden"
+                    />
+                  </div>
+                  <input
+                    id="add-awb"
+                    type="text"
+                    value={awbNumber}
+                    onChange={(e) => setAwbNumber(e.target.value)}
+                    placeholder="e.g. 6099403181 or upload DHL PDF"
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                  {pdfNotice && (
+                    <p
+                      data-testid="modal-dhl-pdf-notice"
+                      className={`mt-1 text-[11px] font-medium ${
+                        pdfNotice.type === 'success'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-700 dark:text-rose-400'
+                      }`}
+                    >
+                      {pdfNotice.text}
+                    </p>
                   )}
-                  <span>{pdfExtracting ? 'Reading PDF...' : 'Upload DHL PDF'}</span>
-                </button>
-                <input
-                  ref={pdfInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  onChange={handleModalDhlPdf}
-                  data-testid="modal-dhl-pdf-input"
-                  aria-label="Upload DHL AWB PDF"
-                  className="hidden"
-                />
-              </div>
-              <input
-                id="add-awb"
-                type="text"
-                value={awbNumber}
-                onChange={(e) => setAwbNumber(e.target.value)}
-                placeholder="e.g. 6099403181 or upload DHL PDF"
-                className={`${INPUT_CLS} font-mono`}
-              />
-              {pdfNotice && (
-                <p
-                  data-testid="modal-dhl-pdf-notice"
-                  className={`mt-1 text-[11px] font-medium ${
-                    pdfNotice.type === 'success'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-rose-700 dark:text-rose-400'
-                  }`}
-                >
-                  {pdfNotice.text}
-                </p>
+                </>
               )}
             </div>
           </div>
@@ -406,11 +472,40 @@ export function AddSampleModal({
               <input
                 id="add-sample-type"
                 type="text"
+                list={
+                  isLevisGllLfMs
+                    ? 'gll-lf-ms-sample-types'
+                    : category === 'general'
+                      ? 'general-sample-types'
+                      : undefined
+                }
                 value={sampleType}
                 onChange={(e) => setSampleType(e.target.value)}
-                placeholder="Sealer / GLL / Proto"
+                placeholder={isLevisGllLfMs ? 'GLL / LF / MS Sample' : 'Sealer / Dev / Test / Counter'}
                 className={INPUT_CLS}
               />
+              {isLevisGllLfMs && (
+                <datalist id="gll-lf-ms-sample-types">
+                  <option value="GLL Sample — GD PD Copy" />
+                  <option value="GLL Sample — Cluster Copy" />
+                  <option value="LF Sample — GD PD Copy" />
+                  <option value="LF Sample — Cluster Copy" />
+                  <option value="MS Sample — Cluster Copy" />
+                </datalist>
+              )}
+              {category === 'general' && (
+                <datalist id="general-sample-types">
+                  <option value="Development Sample" />
+                  <option value="Merchant Sample" />
+                  <option value="Test Sample" />
+                  <option value="Retest Sample" />
+                  <option value="Sample Copy" />
+                  <option value="Counter Sample" />
+                  <option value="Sealer Sample" />
+                  <option value="Fit Sample" />
+                  <option value="FT/FDU Sample" />
+                </datalist>
+              )}
             </div>
 
             <div>
@@ -468,6 +563,67 @@ export function AddSampleModal({
               />
             </div>
           </div>
+
+          {isLevisGllLfMs && (
+            <div
+              data-testid="add-sample-copy-type-section"
+              className="rounded-xl border border-slate-900/10 dark:border-white/12 bg-slate-900/[0.025] dark:bg-white/[0.04] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  Copy Type (GLL / LF / MS)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {isMsSelected
+                    ? 'MS Sampling uses Cluster Copy only (no Fit Review stage).'
+                    : currentCopyType === 'gd_pd_copy'
+                      ? 'GD PD Copy uses Fit Review (Approve/Reject) & rework loop.'
+                      : currentCopyType === 'cluster_copy'
+                        ? 'Cluster Copy has no Fit Review or rework stages.'
+                        : 'Select GD PD Copy or Cluster Copy to track them separately.'}
+                </div>
+              </div>
+              {isMsSelected ? (
+                <span
+                  data-testid="add-copy-type-ms-badge"
+                  className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-800 dark:text-sky-200 border border-sky-500/25"
+                >
+                  Cluster Copy (MS only)
+                </span>
+              ) : isGllOrLfSelected ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="add-copy-type-gd-pd"
+                    onClick={() =>
+                      setSampleType(applyCopyTypeToSampleType(sampleType, 'gd_pd_copy'))
+                    }
+                    className={`liquid-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                      currentCopyType === 'gd_pd_copy'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
+                        : 'border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-white'
+                    }`}
+                  >
+                    GD PD Copy
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="add-copy-type-cluster"
+                    onClick={() =>
+                      setSampleType(applyCopyTypeToSampleType(sampleType, 'cluster_copy'))
+                    }
+                    className={`liquid-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                      currentCopyType === 'cluster_copy'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
+                        : 'border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-white'
+                    }`}
+                  >
+                    Cluster Copy
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>

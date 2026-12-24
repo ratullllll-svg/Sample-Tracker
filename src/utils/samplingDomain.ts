@@ -64,22 +64,538 @@ export const STAGES_EXTENDED: StageDefinition[] = [
   { id: 'awb', label: 'AWB', isAwb: true },
 ];
 
+export type GllLfCopyType = 'standard' | 'gd_pd_copy' | 'cluster_copy';
+
+export function detectGllLfCopyType(text?: string): GllLfCopyType {
+  const raw = String(text ?? '')
+    .replace(/[_/.-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return 'standard';
+  if (/\bgd\s*pd\s*copy\b|\bpd\s*copy\b|\bgd\s*pd\b/i.test(raw)) {
+    return 'gd_pd_copy';
+  }
+  if (/\bcluster\s*copy\b|\bcluster\b/i.test(raw)) {
+    return 'cluster_copy';
+  }
+  return 'standard';
+}
+
+export function getGllLfCopyLabel(copyType: GllLfCopyType): string {
+  if (copyType === 'gd_pd_copy') return 'GD PD Copy';
+  if (copyType === 'cluster_copy') return 'Cluster Copy';
+  return 'Standard';
+}
+
+export function isGllOrLfSampleType(sampleType?: string): boolean {
+  const raw = String(sampleType ?? '');
+  return /\bgll\b|\blf\b|\bline\s*finish\b/i.test(raw);
+}
+
+export function isMsSampleType(sampleType?: string): boolean {
+  const raw = String(sampleType ?? '');
+  if (isGllOrLfSampleType(raw)) {
+    return false;
+  }
+  return /\bms\b|\bmerchant(?:ising)?\b/i.test(raw);
+}
+
+export function resolveSampleCopyType(
+  item: Pick<SampleItem, 'brand' | 'category' | 'sampleType'>,
+): GllLfCopyType {
+  if (item.brand !== 'levis' || item.category !== 'gll_lf_ms') {
+    return 'standard';
+  }
+  if (isMsSampleType(item.sampleType)) {
+    return 'cluster_copy';
+  }
+  if (!isGllOrLfSampleType(item.sampleType)) {
+    return 'standard';
+  }
+  return detectGllLfCopyType(item.sampleType);
+}
+
+export function applyCopyTypeToSampleType(
+  sampleType: string,
+  copyType: GllLfCopyType,
+): string {
+  const base = String(sampleType || '')
+    .replace(/\s*[-–—(/]*\s*(?:gd\s*[-/_]?\s*pd\s*copy|cluster\s*copy|gd\s*[-/_]?\s*pd)\s*[)]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[-–—/\s]+$/, '')
+    .trim();
+  const resolvedBase = base || 'GLL Sample';
+  if (isMsSampleType(resolvedBase)) {
+    return `${resolvedBase} — Cluster Copy`.slice(0, 80);
+  }
+  if (!isGllOrLfSampleType(resolvedBase) || copyType === 'standard') {
+    return resolvedBase.slice(0, 80);
+  }
+  return `${resolvedBase} — ${getGllLfCopyLabel(copyType)}`.slice(0, 80);
+}
+
+export function buildSampleIdentityKey(
+  brand: BrandId,
+  category: CategoryId,
+  pc9: string,
+  sampleType?: string,
+): string {
+  const normalizedPc9 = String(pc9 || '').trim().toLowerCase();
+  if (brand === 'levis' && category === 'gll_lf_ms') {
+    const rawType = String(sampleType || '');
+    const copyType = isMsSampleType(rawType)
+      ? 'cluster_copy'
+      : isGllOrLfSampleType(rawType)
+        ? detectGllLfCopyType(rawType)
+        : 'standard';
+    const hasGll = /\bgll\b/i.test(rawType);
+    const hasLf = /\blf\b|\bline\s*finish\b/i.test(rawType);
+    const family = hasGll && hasLf ? 'gll_lf' : hasLf ? 'lf' : hasGll ? 'gll' : 'ms';
+    return `${brand}|${category}|${family}|${copyType}|${normalizedPc9}`;
+  }
+  return `${brand}|${category}|${normalizedPc9}`;
+}
+
 export const STAGES_GLL_LF_MS: StageDefinition[] = [
   { id: 'trim_card', label: 'Trim Card' },
   { id: 'sample_and_pattern', label: 'Sample & Pattern' },
-  ...STAGES_EXTENDED,
+  {
+    id: 'fabric_inhouse',
+    label: 'Fabric In-House',
+    subShrinkageStageId: 'shrinkage_done',
+  },
+  { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_status', label: 'Cutting Status' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Output' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  { id: 'fit_review', label: 'Fit Review Status' },
+  { id: 'finish_review', label: 'Finish Review Status' },
+  { id: 'ready_to_send', label: 'Ready to Send' },
+  {
+    id: 'sending_date',
+    label: 'Sending Date',
+    subAwbStageId: 'awb',
+    hasRemarks: true,
+  },
+  { id: 'awb', label: 'AWB / Sent', isAwb: true, hasRemarks: true },
 ];
 
 export const STAGES_STANDARD: StageDefinition[] = STAGES_EXTENDED.filter(
   (stage) => stage.id !== 'fit_review' && stage.id !== 'finish_review',
 );
 
-export function getStagesFor(brand: BrandId, category: CategoryId): StageDefinition[] {
+export const STAGES_GENERAL_NO_AWB: StageDefinition[] = STAGES_STANDARD.filter(
+  (stage) => stage.id !== 'awb',
+);
+
+const GENERAL_SEALER_FIT_BRANDS = new Set<BrandId>(['levis', 'orbico', 'liverpool']);
+
+export function isGeneralSealerOrFitSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if (!GENERAL_SEALER_FIT_BRANDS.has(brand) || category !== 'general') {
+    return false;
+  }
+  return /\b(?:sealer|seal|fit)\b/i.test(String(sampleType || ''));
+}
+
+export function isGeneralNoAwbSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if (!GENERAL_SEALER_FIT_BRANDS.has(brand) || category !== 'general') {
+    return false;
+  }
+  if (isGeneralSealerOrFitSample(brand, category, sampleType)) {
+    return false;
+  }
+  const raw = String(sampleType || '').trim();
+  if (!raw) return false;
+  return /\bmerchant(?:ising)?\b|\bmerch\b|\bre[\s-]*test(?:ing)?\b|\btest(?:ing)?\b|\bdev(?:elopment)?\b|\bsample[\s-]*copy\b|\bcounter\b/i.test(
+    raw,
+  );
+}
+
+export function hasAwbWorkflow(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  return !isGeneralNoAwbSample(brand, category, sampleType);
+}
+
+export const STAGES_GENERAL_SEALER_FIT_PRE_REVIEW: StageDefinition[] = [
+  { id: 'fabric_inhouse', label: 'Fabric In-House' },
+  { id: 'cutting_status', label: 'Cutting Complete' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Complete' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  {
+    id: 'fit_finish_review',
+    label: 'Fit / Finish Review',
+    isReviewDecision: true,
+    hasRemarks: true,
+  },
+];
+
+export const STAGES_GENERAL_SEALER_FIT_POST_APPROVAL: StageDefinition[] = [
+  { id: 'ready_to_send', label: 'Ready to Send' },
+  {
+    id: 'sending_date',
+    label: 'Sending Date',
+    subAwbStageId: 'awb',
+    hasRemarks: true,
+  },
+  { id: 'awb', label: 'AWB / Sent', isAwb: true, hasRemarks: true },
+];
+
+export const STAGES_GENERAL_SEALER_FIT_ALL: StageDefinition[] = [
+  ...STAGES_GENERAL_SEALER_FIT_PRE_REVIEW,
+  ...STAGES_GENERAL_SEALER_FIT_POST_APPROVAL,
+];
+
+const PROTO_REVIEW_BRANDS = new Set<BrandId>(['levis', 'orbico', 'liverpool']);
+
+export function isProtoReviewSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if (!PROTO_REVIEW_BRANDS.has(brand) || category !== 'proto') {
+    return false;
+  }
+  const raw = String(sampleType ?? '').trim();
+  if (!raw) {
+    return true;
+  }
+  return /on[\s-]*site|\b(?:proto|porto|first|1st)\b/i.test(raw);
+}
+
+export const STAGES_PROTO_PRE_REVIEW: StageDefinition[] = [
+  { id: 'fabric_inhouse', label: 'Fabric In-House' },
+  { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_status', label: 'Cutting Complete' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Complete' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  {
+    id: 'fit_review',
+    label: 'Fit Review',
+    isReviewDecision: true,
+    hasRemarks: true,
+  },
+];
+
+export const STAGES_PROTO_REWORK: StageDefinition[] = [
+  { id: 're_sewing', label: 'Resewing', isRework: true },
+  { id: 're_wash_sent', label: 'Wash Sent (Rework)', isRework: true },
+  { id: 're_wash_received', label: 'Wash Received (Rework)', isRework: true },
+  { id: 're_finishing', label: 'Finishing (Rework)', isRework: true },
+  { id: 're_ready_for_review', label: 'Ready for Review (Rework)', isRework: true },
+  { id: 're_fit_approved', label: 'Fit Approved', isRework: true },
+];
+
+export const STAGES_PROTO_POST_APPROVAL: StageDefinition[] = [
+  { id: 'ready_to_send', label: 'Ready to Send' },
+  {
+    id: 'sending_date',
+    label: 'Sending Date',
+    subAwbStageId: 'awb',
+    hasRemarks: true,
+  },
+  { id: 'awb', label: 'AWB / Sent', isAwb: true, hasRemarks: true },
+];
+
+export const STAGES_PROTO_DIRECT_APPROVED: StageDefinition[] = [
+  ...STAGES_PROTO_PRE_REVIEW,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+export const STAGES_PROTO_REJECTED_REWORK: StageDefinition[] = [
+  ...STAGES_PROTO_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+];
+
+export const STAGES_PROTO_ALL: StageDefinition[] = [
+  ...STAGES_PROTO_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+export const STAGES_GLL_LF_GD_PD_PRE_REVIEW: StageDefinition[] = [
+  {
+    id: 'fabric_inhouse',
+    label: 'Fabric In-House',
+    subShrinkageStageId: 'shrinkage_done',
+  },
+  { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_status', label: 'Cutting Complete' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Complete' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  {
+    id: 'fit_review',
+    label: 'Fit Review',
+    isReviewDecision: true,
+    hasRemarks: true,
+  },
+];
+
+export const STAGES_GLL_LF_GD_PD_DIRECT_APPROVED: StageDefinition[] = [
+  ...STAGES_GLL_LF_GD_PD_PRE_REVIEW,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+export const STAGES_GLL_LF_GD_PD_REJECTED_REWORK: StageDefinition[] = [
+  ...STAGES_GLL_LF_GD_PD_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+];
+
+// Exactly 20 stages (10 pre-review w/ Shrinkage Done nested under Fabric In-House + Fit Review + 6 rework + 3 dispatch)
+export const STAGES_GLL_LF_GD_PD_ALL: StageDefinition[] = [
+  ...STAGES_GLL_LF_GD_PD_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+// Cluster Copy (GLL/LF) and MS Sampling (always Cluster Copy): NO Fit Review, NO Finish Review, NO rework
+export const STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW: StageDefinition[] = [
+  { id: 'trim_card', label: 'Trim Card' },
+  { id: 'sample_and_pattern', label: 'Sample & Pattern' },
+  {
+    id: 'fabric_inhouse',
+    label: 'Fabric In-House',
+    subShrinkageStageId: 'shrinkage_done',
+  },
+  { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_status', label: 'Cutting Complete' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Complete' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  { id: 'ready_to_send', label: 'Ready to Send' },
+  {
+    id: 'sending_date',
+    label: 'Sending Date',
+    subAwbStageId: 'awb',
+    hasRemarks: true,
+  },
+  { id: 'awb', label: 'AWB / Sent', isAwb: true, hasRemarks: true },
+];
+
+export const STAGES_SMS_PRE_REVIEW: StageDefinition[] = [
+  {
+    id: 'fabric_inhouse',
+    label: 'Fabric In-House',
+    subShrinkageStageId: 'shrinkage_done',
+  },
+  { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_status', label: 'Cutting Complete' },
+  { id: 'sewing_input', label: 'Sewing Input' },
+  { id: 'sewing_output', label: 'Sewing Complete' },
+  { id: 'wash_sent', label: 'Wash Sent' },
+  { id: 'wash_completed', label: 'Wash Completed' },
+  { id: 'wash_received', label: 'Wash Received' },
+  { id: 'in_finishing', label: 'In Finishing' },
+  { id: 'ready_for_review', label: 'Ready for Review' },
+  { id: 'finish_review', label: 'Finish Review' },
+  {
+    id: 'fit_review',
+    label: 'Fit Review',
+    isReviewDecision: true,
+    hasRemarks: true,
+  },
+];
+
+export const STAGES_SMS_DIRECT_APPROVED: StageDefinition[] = [
+  ...STAGES_SMS_PRE_REVIEW,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+export const STAGES_SMS_REJECTED_REWORK: StageDefinition[] = [
+  ...STAGES_SMS_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+];
+
+export const STAGES_SMS_ALL: StageDefinition[] = [
+  ...STAGES_SMS_PRE_REVIEW,
+  ...STAGES_PROTO_REWORK,
+  ...STAGES_PROTO_POST_APPROVAL,
+];
+
+export function isGllLfGdPdReviewSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if (brand !== 'levis' || category !== 'gll_lf_ms') {
+    return false;
+  }
+  return isGllOrLfSampleType(sampleType) && detectGllLfCopyType(sampleType) === 'gd_pd_copy';
+}
+
+export function isGllLfMsClusterSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if (brand !== 'levis' || category !== 'gll_lf_ms') {
+    return false;
+  }
+  if (isMsSampleType(sampleType)) {
+    return true;
+  }
+  return isGllOrLfSampleType(sampleType) && detectGllLfCopyType(sampleType) === 'cluster_copy';
+}
+
+export function isSmsReviewSample(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  if ((brand !== 'orbico' && brand !== 'liverpool') || category !== 'cs_sms') {
+    return false;
+  }
+  const raw = String(sampleType ?? '').trim();
+  if (!raw) return false;
+  return /\bsms\b|\bsalesman\b/i.test(raw);
+}
+
+export function hasFitReworkReviewWorkflow(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): boolean {
+  return (
+    isProtoReviewSample(brand, category, sampleType) ||
+    isGllLfGdPdReviewSample(brand, category, sampleType) ||
+    isSmsReviewSample(brand, category, sampleType)
+  );
+}
+
+export function getAllPossibleStagesFor(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+): StageDefinition[] {
+  if (isGeneralSealerOrFitSample(brand, category, sampleType)) {
+    return STAGES_GENERAL_SEALER_FIT_ALL;
+  }
+  if (isGeneralNoAwbSample(brand, category, sampleType)) {
+    return STAGES_GENERAL_NO_AWB;
+  }
+  if (isProtoReviewSample(brand, category, sampleType)) {
+    return STAGES_PROTO_ALL;
+  }
+  if (isGllLfGdPdReviewSample(brand, category, sampleType)) {
+    return STAGES_GLL_LF_GD_PD_ALL;
+  }
+  if (isGllLfMsClusterSample(brand, category, sampleType)) {
+    return STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW;
+  }
+  if (isSmsReviewSample(brand, category, sampleType)) {
+    return STAGES_SMS_ALL;
+  }
+  return getStagesFor(brand, category);
+}
+
+export function getStagesFor(
+  brand: BrandId,
+  category: CategoryId,
+  sampleType?: string,
+  stages?: Record<string, StageProgressEntry>,
+): StageDefinition[] {
   if (brand === 'levis' && category === 'gll_lf_ms') {
+    if (isGllLfGdPdReviewSample(brand, category, sampleType)) {
+      if (!stages) {
+        return STAGES_GLL_LF_GD_PD_ALL;
+      }
+      const outcome = stages.fit_review?.outcome;
+      if (outcome === 'approved') {
+        return STAGES_GLL_LF_GD_PD_DIRECT_APPROVED;
+      }
+      if (outcome === 'rejected') {
+        if (stages.re_fit_approved?.checked) {
+          return STAGES_GLL_LF_GD_PD_ALL;
+        }
+        return STAGES_GLL_LF_GD_PD_REJECTED_REWORK;
+      }
+      return STAGES_GLL_LF_GD_PD_PRE_REVIEW;
+    }
+    if (isGllLfMsClusterSample(brand, category, sampleType)) {
+      return STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW;
+    }
     return STAGES_GLL_LF_MS;
+  }
+  if (isSmsReviewSample(brand, category, sampleType)) {
+    if (!stages) {
+      return STAGES_SMS_ALL;
+    }
+    const outcome = stages.fit_review?.outcome;
+    if (outcome === 'approved') {
+      return STAGES_SMS_DIRECT_APPROVED;
+    }
+    if (outcome === 'rejected') {
+      if (stages.re_fit_approved?.checked) {
+        return STAGES_SMS_ALL;
+      }
+      return STAGES_SMS_REJECTED_REWORK;
+    }
+    return STAGES_SMS_PRE_REVIEW;
+  }
+  if (isProtoReviewSample(brand, category, sampleType)) {
+    if (!stages) {
+      return STAGES_PROTO_ALL;
+    }
+    const outcome = stages.fit_review?.outcome;
+    if (outcome === 'approved') {
+      return STAGES_PROTO_DIRECT_APPROVED;
+    }
+    if (outcome === 'rejected') {
+      if (stages.re_fit_approved?.checked) {
+        return STAGES_PROTO_ALL;
+      }
+      return STAGES_PROTO_REJECTED_REWORK;
+    }
+    return STAGES_PROTO_PRE_REVIEW;
   }
   if (brand === 'levis' && category === 'proto') {
     return STAGES_EXTENDED;
+  }
+  if (isGeneralSealerOrFitSample(brand, category, sampleType)) {
+    if (!stages) {
+      return STAGES_GENERAL_SEALER_FIT_ALL;
+    }
+    if (stages.fit_finish_review?.outcome === 'approved') {
+      return STAGES_GENERAL_SEALER_FIT_ALL;
+    }
+    return STAGES_GENERAL_SEALER_FIT_PRE_REVIEW;
+  }
+  if (isGeneralNoAwbSample(brand, category, sampleType)) {
+    return STAGES_GENERAL_NO_AWB;
   }
   return STAGES_STANDARD;
 }
@@ -87,9 +603,10 @@ export function getStagesFor(brand: BrandId, category: CategoryId): StageDefinit
 export function buildEmptyStages(
   brand: BrandId,
   category: CategoryId,
+  sampleType?: string,
 ): Record<string, StageProgressEntry> {
   const stages: Record<string, StageProgressEntry> = {};
-  for (const stage of getStagesFor(brand, category)) {
+  for (const stage of getAllPossibleStagesFor(brand, category, sampleType)) {
     stages[stage.id] = { checked: false, date: '', updatedBy: '' };
   }
   return stages;
@@ -175,17 +692,25 @@ export function mergeStagesForCategory(
   brand: BrandId,
   category: CategoryId,
   existingStages?: Record<string, StageProgressEntry>,
+  sampleType?: string,
 ): Record<string, StageProgressEntry> {
-  const base = buildEmptyStages(brand, category);
+  const base = buildEmptyStages(brand, category, sampleType);
   if (!existingStages) return base;
   for (const stageId of Object.keys(base)) {
     const prev = existingStages[stageId];
     if (prev) {
-      base[stageId] = {
+      const merged: StageProgressEntry = {
         checked: Boolean(prev.checked),
         date: prev.date || '',
         updatedBy: prev.updatedBy || '',
       };
+      if (prev.outcome === 'approved' || prev.outcome === 'rejected') {
+        merged.outcome = prev.outcome;
+      }
+      if (prev.remarks && prev.remarks.trim()) {
+        merged.remarks = prev.remarks.trim();
+      }
+      base[stageId] = merged;
     }
   }
   return base;
@@ -228,8 +753,26 @@ export function detectBrandAndCategory(
   return { brand, category };
 }
 
+export function isSampleRejected(
+  item: Pick<SampleItem, 'brand' | 'category' | 'sampleType' | 'stages'>,
+): boolean {
+  return (
+    isGeneralSealerOrFitSample(item.brand, item.category, item.sampleType) &&
+    item.stages?.fit_finish_review?.outcome === 'rejected'
+  );
+}
+
+export function isSampleCompleted(
+  item: Pick<SampleItem, 'brand' | 'category' | 'sampleType' | 'stages'>,
+): boolean {
+  if (isSampleRejected(item)) return false;
+  const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+  const done = stages.filter((stage) => item.stages?.[stage.id]?.checked).length;
+  return stages.length > 0 && done === stages.length;
+}
+
 export function getItemProgress(item: SampleItem): ItemProgress {
-  const stages = getStagesFor(item.brand, item.category);
+  const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
   const done = stages.filter((stage) => item.stages?.[stage.id]?.checked).length;
   const total = stages.length;
   const pct = total ? Math.round((done / total) * 100) : 0;
@@ -237,7 +780,10 @@ export function getItemProgress(item: SampleItem): ItemProgress {
 }
 
 export function getNextStage(item: SampleItem): StageDefinition | null {
-  const stages = getStagesFor(item.brand, item.category);
+  if (isSampleRejected(item)) {
+    return null;
+  }
+  const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
   return stages.find((stage) => !item.stages?.[stage.id]?.checked) || null;
 }
 
@@ -257,9 +803,12 @@ const SAMPLE_TYPE_PRESETS_BY_CATEGORY: Record<CategoryId, SampleTypePreset[]> = 
   general: [
     { key: 'merchant', label: 'Merchant Sample', pattern: /\bmerchant(?:ising)?\b|\bmerch\b/i },
     { key: 'test', label: 'Test Sample', pattern: /\btest(?:ing)?\b/i },
+    { key: 'retest', label: 'Retest Sample', pattern: /\bre[\s-]*test(?:ing)?\b/i },
     { key: 'sealer', label: 'Sealer Sample', pattern: /\bsealer\b|\bseal\b/i },
     { key: 'fit', label: 'Fit Sample', pattern: /\bfit\b/i },
     { key: 'development', label: 'Development Sample', pattern: /\bdev(?:elopment)?\b/i },
+    { key: 'sample_copy', label: 'Sample Copy', pattern: /\bsample[\s-]*copy\b/i },
+    { key: 'counter', label: 'Counter Sample', pattern: /\bcounter\b/i },
   ],
   proto: [
     { key: 'onsite_proto', label: 'Onsite Proto', pattern: /on[\s-]*site/i },
@@ -267,8 +816,38 @@ const SAMPLE_TYPE_PRESETS_BY_CATEGORY: Record<CategoryId, SampleTypePreset[]> = 
   ],
   gll_lf_ms: [
     { key: 'gll', label: 'GLL', pattern: /\bgll\b/i },
+    {
+      key: 'gll_gd_pd',
+      label: 'GLL — GD PD Copy',
+      pattern: /(?=.*\bgll\b)(?=.*(?:\bgd\s*[-/_]?\s*pd\s*copy\b|\bpd\s*copy\b|\bgd\s*[-/_]?\s*pd\b))/i,
+    },
+    {
+      key: 'gll_cluster',
+      label: 'GLL — Cluster Copy',
+      pattern: /(?=.*\bgll\b)(?=.*\bcluster\b)/i,
+    },
     { key: 'lf', label: 'LF', pattern: /\blf\b|\bline\s*finish\b/i },
-    { key: 'ms', label: 'MS', pattern: /\bms\b|\bmerchant(?:ising)?\b/i },
+    {
+      key: 'lf_gd_pd',
+      label: 'LF — GD PD Copy',
+      pattern: /(?=.*(?:\blf\b|\bline\s*finish\b))(?=.*(?:\bgd\s*[-/_]?\s*pd\s*copy\b|\bpd\s*copy\b|\bgd\s*[-/_]?\s*pd\b))/i,
+    },
+    {
+      key: 'lf_cluster',
+      label: 'LF — Cluster Copy',
+      pattern: /(?=.*(?:\blf\b|\bline\s*finish\b))(?=.*\bcluster\b)/i,
+    },
+    { key: 'ms', label: 'MS (Cluster Copy)', pattern: /\bms\b|\bmerchant(?:ising)?\b/i },
+    {
+      key: 'gd_pd_copy',
+      label: 'GD PD Copy',
+      pattern: /(?=.*(?:\bgll\b|\blf\b|\bline\s*finish\b))(?=.*(?:\bgd\s*[-/_]?\s*pd\s*copy\b|\bpd\s*copy\b|\bgd\s*[-/_]?\s*pd\b))/i,
+    },
+    {
+      key: 'cluster_copy',
+      label: 'Cluster Copy',
+      pattern: /(?:\bcluster\b|\bms\b|\bmerchant(?:ising)?\b)/i,
+    },
   ],
   cs_sms: [
     { key: 'cs', label: 'CS Sample', pattern: /\bcs\b/i },
@@ -448,6 +1027,142 @@ export function getSeasonFilterOptions(
   return [...options, ...extras];
 }
 
+export interface StatusFilterOption {
+  key: StatusFilter;
+  label: string;
+  count: number;
+  group: 'all' | 'overall' | 'stage';
+}
+
+const STAGE_FILTER_LABELS: Record<string, string> = {
+  trim_card: 'Trim Card',
+  sample_and_pattern: 'Sample & Pattern',
+  fabric_inhouse: 'Fabric In-House',
+  shrinkage_done: 'Shrinkage Done',
+  cutting_status: 'Cutting Complete',
+  sewing_input: 'Sewing Input',
+  sewing_output: 'Sewing Complete',
+  wash_sent: 'Wash Sent',
+  wash_completed: 'Wash Completed',
+  wash_received: 'Wash Received',
+  in_finishing: 'In Finishing',
+  ready_for_review: 'Ready for Review',
+  fit_finish_review: 'Fit / Finish Review',
+  fit_review: 'Fit Review',
+  finish_review: 'Finish Review',
+  re_sewing: 'Resewing',
+  re_wash_sent: 'Wash Sent (Rework)',
+  re_wash_received: 'Wash Received (Rework)',
+  re_finishing: 'Finishing (Rework)',
+  re_ready_for_review: 'Ready for Review (Rework)',
+  re_fit_approved: 'Fit Approved',
+  ready_to_send: 'Ready to Send',
+  sending_date: 'Sending Date',
+  awb: 'AWB / Sent',
+};
+
+export function getStatusFilterOptions(
+  items: SampleItem[],
+  brand: BrandId,
+  category: CategoryId,
+): StatusFilterOption[] {
+  const scoped = items.filter((item) => item.brand === brand && item.category === category);
+  let inProgressCount = 0;
+  let pendingCount = 0;
+  let completedCount = 0;
+
+  for (const item of scoped) {
+    const { done } = getItemProgress(item);
+    if (isSampleCompleted(item)) {
+      completedCount += 1;
+    } else if (done === 0) {
+      pendingCount += 1;
+    } else {
+      inProgressCount += 1;
+    }
+  }
+
+  const options: StatusFilterOption[] = [
+    { key: 'all', label: 'All Statuses', count: scoped.length, group: 'all' },
+    { key: 'in_progress', label: 'In Progress', count: inProgressCount, group: 'overall' },
+    { key: 'pending', label: 'Not Started', count: pendingCount, group: 'overall' },
+    { key: 'completed', label: 'All Stages Complete', count: completedCount, group: 'overall' },
+  ];
+
+  const baseStages =
+    category === 'cs_sms' &&
+    scoped.some((item) => isSmsReviewSample(brand, category, item.sampleType))
+      ? STAGES_SMS_ALL
+      : getStagesFor(brand, category);
+  const allGeneralNoAwb =
+    category === 'general' &&
+    scoped.length > 0 &&
+    scoped.every((item) => isGeneralNoAwbSample(brand, category, item.sampleType));
+  const categoryStages = allGeneralNoAwb
+    ? baseStages.filter((s) => s.id !== 'awb')
+    : [...baseStages];
+  const hasSealerOrFit =
+    category === 'general' &&
+    scoped.some((item) => isGeneralSealerOrFitSample(brand, category, item.sampleType));
+  if (hasSealerOrFit && !categoryStages.some((s) => s.id === 'fit_finish_review')) {
+    const readyIdx = categoryStages.findIndex((s) => s.id === 'ready_for_review');
+    const reviewStage: StageDefinition = {
+      id: 'fit_finish_review',
+      label: 'Fit / Finish Review',
+      isReviewDecision: true,
+    };
+    if (readyIdx >= 0) {
+      categoryStages.splice(readyIdx + 1, 0, reviewStage);
+    } else {
+      categoryStages.push(reviewStage);
+    }
+  }
+  const hasGllGdPd =
+    brand === 'levis' &&
+    category === 'gll_lf_ms' &&
+    scoped.some((item) => isGllLfGdPdReviewSample(brand, category, item.sampleType));
+  if (hasGllGdPd) {
+    const readyToSendIdx = categoryStages.findIndex((s) => s.id === 'ready_to_send');
+    let insertAt = readyToSendIdx >= 0 ? readyToSendIdx : categoryStages.length;
+    for (const reworkStage of STAGES_PROTO_REWORK) {
+      if (!categoryStages.some((s) => s.id === reworkStage.id)) {
+        categoryStages.splice(insertAt, 0, reworkStage);
+        insertAt += 1;
+      }
+    }
+  }
+
+  for (const stage of categoryStages) {
+    const count = scoped.filter((item) => Boolean(item.stages?.[stage.id]?.checked)).length;
+    options.push({
+      key: `stage:${stage.id}`,
+      label: STAGE_FILTER_LABELS[stage.id] ?? stage.label,
+      count,
+      group: 'stage',
+    });
+  }
+
+  return options;
+}
+
+export function getStatusFilterDisplayLabel(
+  statusFilter: StatusFilter,
+  brand: BrandId,
+  category: CategoryId,
+): string | null {
+  if (statusFilter === 'all') return null;
+  if (statusFilter === 'in_progress') return 'In Progress';
+  if (statusFilter === 'pending') return 'Not Started';
+  if (statusFilter === 'completed') return 'All Stages Complete';
+  if (statusFilter.startsWith('stage:')) {
+    const stageId = statusFilter.slice('stage:'.length);
+    if (STAGE_FILTER_LABELS[stageId]) return STAGE_FILTER_LABELS[stageId];
+    const match = getStagesFor(brand, category).find((s) => s.id === stageId);
+    return match ? match.label : stageId;
+  }
+  return null;
+}
+
 export function filterSamples(
   items: SampleItem[],
   brand: BrandId,
@@ -488,10 +1203,16 @@ export function filterSamples(
       if (!hay.includes(q)) return false;
     }
     if (statusFilter !== 'all') {
-      const { done, total } = getItemProgress(item);
-      if (statusFilter === 'completed' && done !== total) return false;
-      if (statusFilter === 'pending' && done !== 0) return false;
-      if (statusFilter === 'in_progress' && (done === 0 || done === total)) return false;
+      if (statusFilter.startsWith('stage:')) {
+        const stageId = statusFilter.slice('stage:'.length);
+        if (!item.stages?.[stageId]?.checked) return false;
+      } else {
+        const { done } = getItemProgress(item);
+        const completed = isSampleCompleted(item);
+        if (statusFilter === 'completed' && !completed) return false;
+        if (statusFilter === 'pending' && done !== 0) return false;
+        if (statusFilter === 'in_progress' && (done === 0 || completed)) return false;
+      }
     }
     return true;
   });
@@ -710,10 +1431,7 @@ export function groupAndOrganizeSamples(
   if (items.length === 0) return [];
 
   if (mode === 'custom') {
-    const completedCount = items.filter((i) => {
-      const p = getItemProgress(i);
-      return p.total > 0 && p.done === p.total;
-    }).length;
+    const completedCount = items.filter((i) => isSampleCompleted(i)).length;
     const totalQty = items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
     return [
       {
@@ -742,7 +1460,7 @@ export function groupAndOrganizeSamples(
       key = ts !== null ? `date_${ts}` : `date_raw_${label.toLowerCase()}`;
       sortValue = ts !== null ? ts : label === 'No Deadline / TBD' ? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER - 1;
     } else if (mode === 'today_activity' && todayBounds) {
-      const stages = getStagesFor(item.brand, item.category);
+      const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
       let latestStageIdx = -1;
       let latestStageTs = -1;
       let latestStageId = '';
@@ -820,10 +1538,7 @@ export function groupAndOrganizeSamples(
       return compareByDeadlineThenCode(a, b);
     });
 
-    const completedCount = sortedItems.filter((i) => {
-      const p = getItemProgress(i);
-      return p.total > 0 && p.done === p.total;
-    }).length;
+    const completedCount = sortedItems.filter((i) => isSampleCompleted(i)).length;
     const totalQty = sortedItems.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
 
     return {
@@ -856,11 +1571,29 @@ export function computeGllSummaryMetrics(items: SampleItem[]): GllMetric[] {
   );
   const count = (fn: (item: SampleItem) => boolean) => gllItems.filter(fn).length;
   const checked = (item: SampleItem, stageId: string) => Boolean(item.stages?.[stageId]?.checked);
+  const hasGdPd = gllItems.some((i) => isGllLfGdPdReviewSample(i.brand, i.category, i.sampleType));
+  const hasNonGdPd = gllItems.some(
+    (i) => !isGllLfGdPdReviewSample(i.brand, i.category, i.sampleType),
+  );
+  const hasLegacy = gllItems.some(
+    (i) =>
+      !isGllLfGdPdReviewSample(i.brand, i.category, i.sampleType) &&
+      !isGllLfMsClusterSample(i.brand, i.category, i.sampleType),
+  );
+  const showFitMetrics = gllItems.length === 0 || hasGdPd || hasLegacy;
+  const showFinishReview = gllItems.length === 0 || hasLegacy;
+  const showTrimAndPattern = gllItems.length === 0 || hasNonGdPd;
 
-  return [
+  const metrics: GllMetric[] = [
     { id: 'total_pc9', label: 'Total PC9', val: gllItems.length, tone: 'dark' },
-    { id: 'trim_card', label: 'Trim Card', val: count((i) => checked(i, 'trim_card')), tone: 'neutral' },
-    { id: 'sample_and_pattern', label: 'Sample & Pattern', val: count((i) => checked(i, 'sample_and_pattern')), tone: 'neutral' },
+  ];
+  if (showTrimAndPattern) {
+    metrics.push(
+      { id: 'trim_card', label: 'Trim Card', val: count((i) => checked(i, 'trim_card')), tone: 'neutral' },
+      { id: 'sample_and_pattern', label: 'Sample & Pattern', val: count((i) => checked(i, 'sample_and_pattern')), tone: 'neutral' },
+    );
+  }
+  metrics.push(
     { id: 'fabric_inhouse', label: 'Fabric Inhouse', val: count((i) => checked(i, 'fabric_inhouse')), tone: 'neutral' },
     { id: 'shrinkage_done', label: 'Shrinkage Done', val: count((i) => checked(i, 'shrinkage_done')), tone: 'neutral' },
     { id: 'cutting_complete', label: 'Cutting Complete', val: count((i) => checked(i, 'cutting_status')), tone: 'success' },
@@ -871,10 +1604,56 @@ export function computeGllSummaryMetrics(items: SampleItem[]): GllMetric[] {
     { id: 'wash_receive', label: 'Wash Receive', val: count((i) => checked(i, 'wash_received')), tone: 'info' },
     { id: 'in_finishing', label: 'In Finishing', val: count((i) => checked(i, 'in_finishing')), tone: 'neutral' },
     { id: 'ready_for_review', label: 'Ready for Review', val: count((i) => checked(i, 'ready_for_review')), tone: 'neutral' },
-    { id: 'fit_review', label: 'Fit Review', val: count((i) => checked(i, 'fit_review')), tone: 'neutral' },
-    { id: 'finish_review', label: 'Sent For Finish Review', val: count((i) => checked(i, 'finish_review')), tone: 'neutral' },
-    { id: 'ready_to_send', label: 'Ready to sent', val: count((i) => checked(i, 'ready_to_send')), tone: 'success' },
-  ];
+  );
+  if (showFinishReview) {
+    metrics.push({
+      id: 'finish_review',
+      label: 'Finish Review',
+      val: count((i) => checked(i, 'finish_review')),
+      tone: 'neutral',
+    });
+  }
+  if (showFitMetrics) {
+    metrics.push({
+      id: 'fit_review',
+      label: 'Fit Review',
+      val: count((i) => checked(i, 'fit_review')),
+      tone: 'neutral',
+    });
+  }
+  if (hasGdPd) {
+    metrics.push(
+      {
+        id: 'fit_approved',
+        label: 'Fit Approved',
+        val: count(
+          (i) =>
+            isGllLfGdPdReviewSample(i.brand, i.category, i.sampleType) &&
+            (i.stages?.fit_review?.outcome === 'approved' ||
+              Boolean(i.stages?.re_fit_approved?.checked)),
+        ),
+        tone: 'success',
+      },
+      {
+        id: 'fit_rejected',
+        label: 'Fit Rejected (Rework)',
+        val: count(
+          (i) =>
+            isGllLfGdPdReviewSample(i.brand, i.category, i.sampleType) &&
+            i.stages?.fit_review?.outcome === 'rejected' &&
+            !i.stages?.re_fit_approved?.checked,
+        ),
+        tone: 'warning',
+      },
+    );
+  }
+  metrics.push({
+    id: 'ready_to_send',
+    label: 'Ready to sent',
+    val: count((i) => checked(i, 'ready_to_send')),
+    tone: 'success',
+  });
+  return metrics;
 }
 
 export interface GllDashboardStats {
@@ -979,6 +1758,7 @@ export interface ParsedRequisitionResult {
   detectedMerchandiser: string;
   detectedDate: string;
   detectedSeason: string;
+  detectedCopyType: GllLfCopyType;
 }
 
 function normalizeHeaderCell(cell: unknown): string {
@@ -1032,14 +1812,15 @@ export function isDuplicateSample(
   category: CategoryId,
   pc9: string,
   existingItems: SampleItem[],
+  sampleType?: string,
 ): boolean {
   const needle = pc9.trim().toLowerCase();
   if (!needle) return false;
+  const candidateKey = buildSampleIdentityKey(brand, category, pc9, sampleType);
   return existingItems.some(
     (item) =>
-      item.brand === brand &&
-      item.category === category &&
-      item.pc9.trim().toLowerCase() === needle,
+      buildSampleIdentityKey(item.brand, item.category, item.pc9, item.sampleType) ===
+      candidateKey,
   );
 }
 
@@ -1054,6 +1835,7 @@ export function buildSampleItemsFromDrafts(
       const pc9 = d.pc9.trim();
       const fabric = d.fabric.trim();
       const faCode = d.faCode.trim() || extractFaCode(fabric);
+      const resolvedSampleType = d.sampleType.trim() || 'Development Sample';
       return {
         id: `imp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         brand: d.brand,
@@ -1064,14 +1846,14 @@ export function buildSampleItemsFromDrafts(
         color: d.color.trim() || 'TBD',
         fabric,
         faCode: faCode || 'N/A',
-        sampleType: d.sampleType.trim() || 'Development Sample',
+        sampleType: resolvedSampleType,
         season: normalizeSeasonLabel(d.season || ''),
         size: d.size.trim() || '32X32',
         qty: parseQtyValue(d.qty),
         deadline: d.deadline.trim() || 'TBD',
         merchandiser: d.merchandiser.trim() || actorName || 'Team',
         awbNumber: d.awbNumber.trim(),
-        stages: buildEmptyStages(d.brand, d.category),
+        stages: buildEmptyStages(d.brand, d.category, resolvedSampleType),
         lastUpdatedBy: actorName || 'Team',
         lastUpdatedAt: timestamp,
       };
@@ -1201,9 +1983,26 @@ export function parseRequisitionRows(
   if (!detectedSeason) {
     detectedSeason = extractSeasonCode(sheetName) || extractSeasonCode(fileName);
   }
+  const detectedCopyTypeFromContext: GllLfCopyType = (() => {
+    const fileCopy = detectGllLfCopyType(fileName);
+    if (fileCopy !== 'standard') return fileCopy;
+    const sheetCopy = detectGllLfCopyType(sheetName);
+    if (sheetCopy !== 'standard') return sheetCopy;
+    for (let r = 0; r < scanLimit; r++) {
+      const row = rows[r] || [];
+      for (const cell of row) {
+        const metaCopy = detectGllLfCopyType(String(cell ?? ''));
+        if (metaCopy !== 'standard') return metaCopy;
+      }
+    }
+    return 'standard';
+  })();
+  let detectedCopyType: GllLfCopyType = detectedCopyTypeFromContext;
 
   const existingKeys = new Set(
-    existingItems.map((i) => `${i.brand}|${i.category}|${i.pc9.trim().toLowerCase()}`),
+    existingItems.map((i) =>
+      buildSampleIdentityKey(i.brand, i.category, i.pc9, i.sampleType),
+    ),
   );
   const seenInFileKeys = new Set<string>();
 
@@ -1280,7 +2079,26 @@ export function parseRequisitionRows(
       resolvedCategoryText,
     );
 
-    const dedupeKey = `${brand}|${category}|${pc9.toLowerCase()}`;
+    const finalSampleType =
+      brand === 'levis' && category === 'gll_lf_ms'
+        ? isMsSampleType(resolvedSampleType)
+          ? applyCopyTypeToSampleType(resolvedSampleType, 'cluster_copy')
+          : isGllOrLfSampleType(resolvedSampleType)
+            ? (() => {
+                const rowCopy = detectGllLfCopyType(resolvedSampleType);
+                const effectiveCopy =
+                  rowCopy !== 'standard' ? rowCopy : detectedCopyTypeFromContext;
+                if (effectiveCopy !== 'standard' && detectedCopyType === 'standard') {
+                  detectedCopyType = effectiveCopy;
+                }
+                return effectiveCopy !== 'standard'
+                  ? applyCopyTypeToSampleType(resolvedSampleType, effectiveCopy)
+                  : resolvedSampleType;
+              })()
+            : resolvedSampleType
+        : resolvedSampleType;
+
+    const dedupeKey = buildSampleIdentityKey(brand, category, pc9, finalSampleType);
     const duplicate = existingKeys.has(dedupeKey) || seenInFileKeys.has(dedupeKey);
     if (duplicate) {
       skippedCount++;
@@ -1302,7 +2120,7 @@ export function parseRequisitionRows(
       color,
       fabric: resolvedFabric,
       faCode: faCode || 'N/A',
-      sampleType: resolvedSampleType,
+      sampleType: finalSampleType,
       season: resolvedSeason,
       size: rawSize || (isContinuationRow ? lastSize : '') || '32X32',
       qty: qtyVal,
@@ -1325,6 +2143,7 @@ export function parseRequisitionRows(
     detectedMerchandiser,
     detectedDate,
     detectedSeason,
+    detectedCopyType,
   };
 }
 
@@ -1346,7 +2165,7 @@ export function createSeedItems(): SampleItem[] {
     doneIds: string[],
     awb = '',
   ): SampleItem => {
-    const stages = buildEmptyStages(brand, category);
+    const stages = buildEmptyStages(brand, category, sampleType);
     const baseTime = '2026-04-08T09:30';
     for (const stageId of doneIds) {
       if (stages[stageId]) {
@@ -1384,15 +2203,15 @@ export function createSeedItems(): SampleItem[] {
 
     make('lev-pro-1', 'levis', 'proto', 'A8492', 'A8492-0001', 'Women', 'Clean Black Overdye', 'PACIFIC JEANS — FA391042', 'On-Site Proto', '28X30', 3, '12-Apr-26', 'Ratul', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input']),
 
-    make('lev-gll-1', 'levis', 'gll_lf_ms', '00501', '00501-3420', 'Men', 'Onewash Authentic', 'ARVIND MILLS — FA512900', 'GLL Sample', '32X32', 6, '14-Apr-26', 'Ratul', ['trim_card', 'sample_and_pattern', 'fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input']),
-    make('lev-gll-2', 'levis', 'gll_lf_ms', '00505', '00505-2811', 'Men', 'Medium Stonewash', 'ARTISTIC MILLINERS — FA408486', 'LF Sample', '32X32', 5, '14-Apr-26', 'Ratul', ['trim_card', 'fabric_inhouse', 'shrinkage_done']),
-    make('lev-gll-3', 'levis', 'gll_lf_ms', '18881', '18881-0192', 'Women', 'Soft Vintage Rinse', 'SOORTY ENTERPRISES — FA442110', 'MS Sample', '27X30', 4, '15-Apr-26', 'Ratul', ['trim_card', 'sample_and_pattern', 'fabric_inhouse', 'shrinkage_done', 'cutting_status']),
+    make('lev-gll-1', 'levis', 'gll_lf_ms', '00501', '00501-3420', 'Men', 'Onewash Authentic', 'ARVIND MILLS — FA512900', 'GLL Sample — GD PD Copy', '32X32', 6, '14-Apr-26', 'Ratul', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input']),
+    make('lev-gll-2', 'levis', 'gll_lf_ms', '00505', '00505-2811', 'Men', 'Medium Stonewash', 'ARTISTIC MILLINERS — FA408486', 'LF Sample — Cluster Copy', '32X32', 5, '14-Apr-26', 'Ratul', ['trim_card', 'fabric_inhouse', 'shrinkage_done']),
+    make('lev-gll-3', 'levis', 'gll_lf_ms', '18881', '18881-0192', 'Women', 'Soft Vintage Rinse', 'SOORTY ENTERPRISES — FA442110', 'MS Sample — Cluster Copy', '27X30', 4, '15-Apr-26', 'Ratul', ['trim_card', 'sample_and_pattern', 'fabric_inhouse', 'shrinkage_done', 'cutting_status']),
     make('lev-gll-4', 'levis', 'gll_lf_ms', '18881', '18881-0195', 'Women', 'Raw Selvedge Dark', 'SOORTY ENTERPRISES — FA442110', 'GLL Sample', '27X30', 4, '15-Apr-26', 'Ratul', ['trim_card', 'sample_and_pattern', 'fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent', 'wash_completed', 'wash_received', 'in_finishing', 'ready_for_review', 'fit_review', 'finish_review', 'ready_to_send']),
 
     make('orb-gen-1', 'orbico', 'general', 'ORB44', 'ORB44-0102', 'Men', 'Deep Indigo Enzyme', 'ENVOY TEXTILES — FA209311', 'Development Sample', '32X32', 3, '16-Apr-26', 'Sadia', ['fabric_inhouse', 'shrinkage_done']),
     make('orb-cs-1', 'orbico', 'cs_sms', 'ORB51', 'ORB51-0041', 'Men', 'Mid Blue Whisker', 'HA-MEEM DENIM — FA219844', 'CS/SMS Sample', '32X32', 8, '18-Apr-26', 'Sadia', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent']),
 
-    make('liv-gen-1', 'liverpool', 'general', 'LIV88', 'LIV88-0204', 'Women', 'Classic Rinse Indigo', 'AMBER DENIM — FA331088', 'Test Sample', '28X30', 2, '17-Apr-26', 'Tanvir', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent', 'wash_completed', 'wash_received', 'in_finishing', 'ready_for_review', 'ready_to_send', 'sending_date', 'awb'], 'DHL-88492011'),
+    make('liv-gen-1', 'liverpool', 'general', 'LIV88', 'LIV88-0204', 'Women', 'Classic Rinse Indigo', 'AMBER DENIM — FA331088', 'Test Sample', '28X30', 2, '17-Apr-26', 'Tanvir', ['fabric_inhouse', 'shrinkage_done', 'cutting_status', 'sewing_input', 'sewing_output', 'wash_sent', 'wash_completed', 'wash_received', 'in_finishing', 'ready_for_review', 'ready_to_send', 'sending_date']),
   ];
 }
 
@@ -1464,9 +2283,15 @@ export function applyBulkEditToSamples(
       ? requestedCategory
       : validCategories[0].id;
 
+    const nextSampleType = hasSampleType
+      ? String(patch.sampleType || '').trim() || item.sampleType
+      : item.sampleType;
+
     const nextStages =
-      nextBrand !== item.brand || nextCategory !== item.category
-        ? mergeStagesForCategory(nextBrand, nextCategory, item.stages)
+      nextBrand !== item.brand ||
+      nextCategory !== item.category ||
+      nextSampleType !== item.sampleType
+        ? mergeStagesForCategory(nextBrand, nextCategory, item.stages, nextSampleType)
         : item.stages;
 
     const cleanFabric = hasFabric ? String(patch.fabric || '').trim() : item.fabric;
@@ -1493,9 +2318,7 @@ export function applyBulkEditToSamples(
       ...item,
       brand: nextBrand,
       category: nextCategory,
-      sampleType: hasSampleType
-        ? String(patch.sampleType || '').trim() || item.sampleType
-        : item.sampleType,
+      sampleType: nextSampleType,
       season: hasSeason ? normalizeSeasonLabel(patch.season || '') : item.season,
       gender: hasGender ? String(patch.gender || '').trim() || item.gender : item.gender,
       size: hasSize ? String(patch.size || '').trim() || item.size : item.size,

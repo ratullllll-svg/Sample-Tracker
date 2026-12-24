@@ -259,4 +259,39 @@ describe('SLA Alerts Engine (category-scoped production & due date rules)', () =
     assert.equal(map.get('s_gll')?.length, 1);
     assert.equal(map.get('s_gll')?.[0].ruleId, 'wash_receive_overdue');
   });
+
+  it('skips shrinkage/cutting SLA alerts and suppresses due_date_over when General Sealer or Fit is rejected', () => {
+    const sealerStages = buildEmptyStages('levis', 'general', 'Sealer Sample');
+    sealerStages.fabric_inhouse = { checked: true, date: '2026-06-10T10:00', updatedBy: 'Ratul' };
+    const sealerInProgress = makeSample({
+      id: 'sealer_1',
+      brand: 'levis',
+      category: 'general',
+      sampleType: 'Sealer Sample',
+      deadline: '2026-06-20',
+      stages: sealerStages,
+    });
+    assert.deepEqual(
+      getAllowedSlaRulesForSample(sealerInProgress),
+      ['due_date_over', 'sewing_input_overdue', 'wash_receive_overdue'],
+    );
+    assert.equal(computeSlaAlertsForSample(sealerInProgress, NOW_MS).length, 0);
+
+    sealerStages.fit_finish_review = {
+      checked: true,
+      date: '2026-06-12T10:00',
+      updatedBy: 'Ratul',
+      outcome: 'rejected',
+    };
+    const rejectedOverdueSealer = makeSample({
+      id: 'sealer_2',
+      brand: 'orbico',
+      category: 'general',
+      sampleType: 'Fit Sample',
+      deadline: '2026-06-05',
+      stages: sealerStages,
+    });
+    assert.equal(computeSlaAlertsForSample(rejectedOverdueSealer, NOW_MS).length, 0);
+  });
 });
+

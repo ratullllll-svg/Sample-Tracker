@@ -2,13 +2,19 @@ import type { WorkSheet } from 'xlsx';
 import type { BrandId, CategoryId, OrganizeMode, SampleItem } from '../types/sampling';
 import {
   BRANDS,
+  detectGllLfCopyType,
   extractSeasonCode,
+  getGllLfCopyLabel,
   getItemProgress,
   getStagesFor,
   groupAndOrganizeSamples,
+  hasAwbWorkflow,
+  hasFitReworkReviewWorkflow,
   parseRequisitionRows,
+  resolveSampleCopyType,
   resolveSampleSeason,
   sortDraftsDateWise,
+  type GllLfCopyType,
   type ParsedRequisitionResult,
   type ReviewDraftItem,
 } from './samplingDomain';
@@ -22,6 +28,7 @@ export interface ParsedWorkbookForReview {
   detectedMerchandiser: string;
   detectedDate: string;
   detectedSeason: string;
+  detectedCopyType: GllLfCopyType;
 }
 
 export interface ExportTrackerOptions {
@@ -94,6 +101,7 @@ export async function parseExcelWorkbookForReview(
   let detectedMerchandiser = '';
   let detectedDate = '';
   let detectedSeason = extractSeasonCode(file.name);
+  let detectedCopyType: GllLfCopyType = detectGllLfCopyType(file.name);
   let lastError: Error | null = null;
 
   for (const sheetName of sheetNames) {
@@ -118,6 +126,9 @@ export async function parseExcelWorkbookForReview(
         }
         if (!detectedDate && parsed.detectedDate) detectedDate = parsed.detectedDate;
         if (parsed.detectedSeason) detectedSeason = parsed.detectedSeason;
+        if (detectedCopyType === 'standard' && parsed.detectedCopyType !== 'standard') {
+          detectedCopyType = parsed.detectedCopyType;
+        }
       }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
@@ -137,6 +148,7 @@ export async function parseExcelWorkbookForReview(
     detectedMerchandiser,
     detectedDate,
     detectedSeason,
+    detectedCopyType,
   };
 }
 
@@ -199,10 +211,70 @@ export function buildExportRows(
 
   const mode = options?.organizeMode ?? 'date';
   const organized = groupAndOrganizeSamples(sourceItems, mode).flatMap((g) => g.items);
-  const stages = getStagesFor(brand, category);
+  const baseStages = getStagesFor(brand, category);
+  const allGeneralNoAwb =
+    category === 'general' &&
+    organized.every((item) => !hasAwbWorkflow(item.brand, item.category, item.sampleType));
+  const stages =
+    category === 'gll_lf_ms' && brand === 'levis'
+      ? (() => {
+          const merged: { id: string; label: string; isRework?: boolean }[] = [];
+          const seen = new Set<string>();
+          for (const item of organized) {
+            for (const stage of getStagesFor(item.brand, item.category, item.sampleType)) {
+              if (seen.has(stage.id)) continue;
+              seen.add(stage.id);
+              const entry = {
+                id: stage.id,
+                label: stage.id === 'fit_review' ? 'Fit Review' : stage.label,
+                isRework: stage.isRework,
+              };
+              const readyIdx = merged.findIndex((s) => s.id === 'ready_to_send');
+              if (readyIdx >= 0 && stage.isRework) {
+                merged.splice(readyIdx, 0, entry);
+              } else if (stage.id === 'trim_card' || stage.id === 'sample_and_pattern') {
+                const insertIdx = merged.findIndex((s) => s.id === 'fabric_inhouse');
+                if (insertIdx >= 0) merged.splice(insertIdx, 0, entry);
+                else merged.push(entry);
+              } else {
+                merged.push(entry);
+              }
+            }
+          }
+          return merged;
+        })()
+      : allGeneralNoAwb
+        ? baseStages.filter((s) => s.id !== 'awb')
+        : [...baseStages];
+  if (
+    category === 'general' &&
+    organized.some((item) => Boolean(item.stages?.fit_finish_review)) &&
+    !stages.some((s) => s.id === 'fit_finish_review')
+  ) {
+    const readyIdx = stages.findIndex((s) => s.id === 'ready_for_review');
+    const reviewStage = { id: 'fit_finish_review', label: 'Fit / Finish Review' };
+    if (readyIdx >= 0) stages.splice(readyIdx + 1, 0, reviewStage);
+    else stages.push(reviewStage);
+  }
 
   return organized.map((item) => {
     const { done, total } = getItemProgress(item);
+    const isFitRework = hasFitReworkReviewWorkflow(
+      item.brand,
+      item.category,
+      item.sampleType,
+    );
+    const reviewStageId = isFitRework ? 'fit_review' : 'fit_finish_review';
+    const reviewOutcome = item.stages?.[reviewStageId]?.outcome;
+    const reviewRemarks = item.stages?.[reviewStageId]?.remarks;
+    const dispatchRemarks = item.stages?.sending_date?.remarks;
+    const reworkDone = isFitRework && Boolean(item.stages?.re_fit_approved?.checked);
+    const progressText =
+      reviewOutcome === 'rejected' && !reworkDone
+        ? `${done}/${total} (Rejected)`
+        : `${done}/${total}`;
+    const itemStages = getStagesFor(item.brand, item.category, item.sampleType);
+    const itemStageIds = new Set(itemStages.map((s) => s.id));
     const row: Record<string, string | number> = {
       Brand: BRANDS[item.brand].name,
       Category: BRANDS[item.brand].categories.find((c) => c.id === item.category)?.name || item.category,
@@ -213,17 +285,37 @@ export function buildExportRows(
       Fabric: item.fabric,
       'FA Code': item.faCode,
       'Sample Type': item.sampleType,
+      ...(item.brand === 'levis' && item.category === 'gll_lf_ms'
+        ? { 'Copy Type': getGllLfCopyLabel(resolveSampleCopyType(item)) }
+        : {}),
       Season: resolveSampleSeason(item),
       Size: item.size,
       Qty: item.qty,
       Deadline: item.deadline,
       Merchandiser: item.merchandiser,
-      Progress: `${done}/${total}`,
-      AWB: item.awbNumber || '',
+      Progress: progressText,
+      AWB: hasAwbWorkflow(item.brand, item.category, item.sampleType)
+        ? item.awbNumber || ''
+        : item.awbNumber || 'N/A',
     };
     for (const stage of stages) {
+      if (
+        ((category === 'gll_lf_ms' && brand === 'levis') || category === 'general') &&
+        !itemStageIds.has(stage.id)
+      ) {
+        row[stage.label] = 'N/A';
+        continue;
+      }
       const entry = item.stages?.[stage.id];
-      row[stage.label] = entry?.checked ? `Done (${entry.date || 'OK'})` : 'Pending';
+      if ((stage.id === 'fit_finish_review' || stage.id === 'fit_review') && reviewOutcome) {
+        const label = reviewOutcome === 'approved' ? 'Approved' : 'Rejected';
+        const suffix = reviewRemarks ? ` - ${reviewRemarks}` : '';
+        row[stage.label] = `${label} (${entry?.date || 'OK'})${suffix}`;
+      } else if (stage.id === 'sending_date' && entry?.checked && dispatchRemarks) {
+        row[stage.label] = `Done (${entry.date || 'OK'}) - ${dispatchRemarks}`;
+      } else {
+        row[stage.label] = entry?.checked ? `Done (${entry.date || 'OK'})` : 'Pending';
+      }
     }
     return row;
   });

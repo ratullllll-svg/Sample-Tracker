@@ -427,7 +427,9 @@ export const GeneralSamplingDashboard = memo(function GeneralSamplingDashboard({
                   {stats.sentOrReadyCount}
                 </div>
                 <div className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 mt-1.5 sm:mt-2">
-                  {stats.awbRecordedCount} with AWB
+                  {stats.summaryMetrics.some((m) => m.id === 'awb_recorded')
+                    ? `${stats.awbRecordedCount} with AWB`
+                    : `${stats.sentOrReadyCount} of ${stats.totalSamples} PC9`}
                 </div>
               </div>
             </div>

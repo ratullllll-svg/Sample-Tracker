@@ -9,6 +9,7 @@ import {
   Loader2,
   Pencil,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { SampleItem } from '../types/sampling';
 import type { SlaAlert } from '../utils/slaAlerts';
@@ -18,6 +19,10 @@ import {
   getItemProgress,
   getNextStage,
   getStagesFor,
+  hasAwbWorkflow,
+  hasFitReworkReviewWorkflow,
+  isSampleRejected,
+  resolveSampleCopyType,
   resolveSampleSeason,
 } from '../utils/samplingDomain';
 
@@ -31,6 +36,12 @@ interface SampleCardProps {
   onToggleExpand: (id: string) => void;
   onToggleStage: (itemId: string, stageId: string, checked: boolean) => void;
   onUpdateStageDate: (itemId: string, stageId: string, dateValue: string) => void;
+  onSetReviewOutcome: (
+    itemId: string,
+    stageId: string,
+    outcome: 'approved' | 'rejected' | '',
+  ) => void;
+  onSaveStageRemarks: (itemId: string, stageId: string, remarks: string) => void;
   onSaveAwb: (itemId: string, awbValue: string) => void;
   onRequestUploadDhlPdf: (itemId: string) => void;
   isPdfExtracting?: boolean;
@@ -52,6 +63,8 @@ export const SampleCard = memo(function SampleCard({
   onToggleExpand,
   onToggleStage,
   onUpdateStageDate,
+  onSetReviewOutcome,
+  onSaveStageRemarks,
   onSaveAwb,
   onRequestUploadDhlPdf,
   isPdfExtracting = false,
@@ -62,19 +75,69 @@ export const SampleCard = memo(function SampleCard({
   onDropOnItem,
   onDragEnd,
 }: SampleCardProps) {
+  const isFitReworkReview = hasFitReworkReviewWorkflow(
+    item.brand,
+    item.category,
+    item.sampleType,
+  );
+  const reviewStageId = isFitReworkReview ? 'fit_review' : 'fit_finish_review';
+  const isAwbRequired = hasAwbWorkflow(item.brand, item.category, item.sampleType);
+  const copyType = resolveSampleCopyType(item);
   const [awbDraft, setAwbDraft] = useState(item.awbNumber || '');
+  const [reviewRemarksDraft, setReviewRemarksDraft] = useState(
+    item.stages?.[reviewStageId]?.remarks || '',
+  );
+  const [dispatchRemarksDraft, setDispatchRemarksDraft] = useState(
+    item.stages?.sending_date?.remarks || '',
+  );
   const [showDetails, setShowDetails] = useState(false);
 
   useEffect(() => {
     setAwbDraft(item.awbNumber || '');
   }, [item.awbNumber]);
 
-  const stages = getStagesFor(item.brand, item.category);
+  useEffect(() => {
+    setReviewRemarksDraft(item.stages?.[reviewStageId]?.remarks || '');
+  }, [item.stages?.[reviewStageId]?.remarks, reviewStageId]);
+
+  useEffect(() => {
+    setDispatchRemarksDraft(item.stages?.sending_date?.remarks || '');
+  }, [item.stages?.sending_date?.remarks]);
+
+  const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+  const hasSubAwbParent = stages.some((stage) => stage.subAwbStageId === 'awb');
+  const hasSubShrinkageParent = stages.some(
+    (stage) => stage.subShrinkageStageId === 'shrinkage_done',
+  );
+  const gridStages = stages.filter((stage) => {
+    if (hasSubAwbParent && stage.id === 'awb') return false;
+    if (hasSubShrinkageParent && stage.id === 'shrinkage_done') return false;
+    return true;
+  });
+  const awbStageDef = stages.find((stage) => stage.id === 'awb');
+  const shrinkageStageDef = stages.find((stage) => stage.id === 'shrinkage_done');
+
   const { done, total, pct } = getItemProgress(item);
   const nextStage = getNextStage(item);
   const seasonLabel = resolveSampleSeason(item);
   const brandAccent = BRANDS[item.brand].accent;
-  const isComplete = done === total;
+  const rejected = isSampleRejected(item);
+  const isComplete = !rejected && total > 0 && done === total;
+  const reviewOutcome = item.stages?.[reviewStageId]?.outcome;
+  const reworkFitApproved =
+    isFitReworkReview && Boolean(item.stages?.re_fit_approved?.checked);
+  const isFitInRework =
+    isFitReworkReview && reviewOutcome === 'rejected' && !reworkFitApproved;
+  const reviewApprovedBadge = isFitReworkReview
+    ? reworkFitApproved
+      ? 'Fit Approved (Rework)'
+      : 'Fit Approved'
+    : 'Fit/Finish Approved';
+  const reviewRejectedBadge = isFitReworkReview ? 'Fit Rejected' : 'Fit/Finish Rejected';
+  const headerRemarks =
+    item.stages?.sending_date?.remarks ||
+    item.stages?.[reviewStageId]?.remarks ||
+    '';
   const hasCriticalAlert = alerts.some((a) => a.severity === 'critical');
   const hasAnyAlert = alerts.length > 0;
 
@@ -97,12 +160,13 @@ export const SampleCard = memo(function SampleCard({
       }}
       onDragEnd={onDragEnd}
       data-testid={`sample-card-${item.pc9}`}
+      data-sample-copy={copyType}
       className={`liquid-surface liquid-card-hover sample-card-perf rounded-2xl ${
         isDragTarget
           ? 'ring-2 ring-slate-900/35 dark:ring-white/40'
           : isSelected
             ? 'ring-2 ring-slate-900/80 dark:ring-white/80'
-            : hasCriticalAlert
+            : hasCriticalAlert || rejected || isFitInRework
               ? 'ring-1 ring-rose-500/45 dark:ring-rose-400/45'
               : hasAnyAlert
                 ? 'ring-1 ring-amber-500/40 dark:ring-amber-400/40'
@@ -163,11 +227,33 @@ export const SampleCard = memo(function SampleCard({
                   </span>
                 </>
               )}
-              {item.awbNumber && (
+              {isAwbRequired && item.awbNumber && (
                 <>
                   <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
                   <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                     AWB {item.awbNumber}
+                  </span>
+                </>
+              )}
+              {(reviewOutcome === 'approved' || (isFitReworkReview && reworkFitApproved)) && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span
+                    data-testid={`review-badge-${item.pc9}`}
+                    className="text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+                  >
+                    {reviewApprovedBadge}
+                  </span>
+                </>
+              )}
+              {reviewOutcome === 'rejected' && !(isFitReworkReview && reworkFitApproved) && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                  <span
+                    data-testid={`review-badge-${item.pc9}`}
+                    className="text-xs font-semibold text-rose-700 dark:text-rose-400"
+                  >
+                    {reviewRejectedBadge}
                   </span>
                 </>
               )}
@@ -180,6 +266,16 @@ export const SampleCard = memo(function SampleCard({
                 )}
               </span>
             </button>
+
+            {headerRemarks && (
+              <div
+                data-testid={`card-remarks-preview-${item.pc9}`}
+                className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 truncate"
+              >
+                <span className="font-semibold text-slate-700 dark:text-slate-200">Remarks:</span>{' '}
+                {headerRemarks}
+              </div>
+            )}
 
             {showDetails && (
               <div
@@ -230,9 +326,11 @@ export const SampleCard = memo(function SampleCard({
             <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1.5">
               <span
                 className={
-                  isComplete
-                    ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                    : 'font-semibold text-slate-700 dark:text-slate-200'
+                  rejected
+                    ? 'font-semibold text-rose-700 dark:text-rose-400'
+                    : isComplete
+                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                      : 'font-semibold text-slate-700 dark:text-slate-200'
                 }
               >
                 {done}/{total} stages
@@ -244,22 +342,51 @@ export const SampleCard = memo(function SampleCard({
                 className="h-full rounded-full"
                 style={{
                   width: `${pct}%`,
-                  backgroundColor: isComplete ? '#16A34A' : brandAccent,
+                  backgroundColor: rejected ? '#E11D48' : isComplete ? '#16A34A' : brandAccent,
                 }}
               />
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto">
-            {nextStage ? (
-              <button
-                type="button"
-                onClick={() => onToggleStage(item.id, nextStage.id, true)}
-                data-testid={`done-next-stage-btn-${item.pc9}`}
-                className="liquid-btn flex-1 min-w-0 sm:flex-none sm:min-w-[168px] min-h-[38px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-xs whitespace-nowrap truncate cursor-pointer"
+            {rejected ? (
+              <span
+                data-testid={`rejected-status-badge-${item.pc9}`}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center sm:justify-start gap-1 text-xs font-semibold text-rose-700 dark:text-rose-400 px-2.5 py-1.5 whitespace-nowrap"
               >
-                Done: {nextStage.label}
-              </button>
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                {reviewRejectedBadge}
+              </span>
+            ) : nextStage ? (
+              <div className="flex-1 sm:flex-none flex items-center gap-1.5 min-w-0">
+                {isFitInRework && (
+                  <span
+                    data-testid={`rejected-status-badge-${item.pc9}`}
+                    className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 whitespace-nowrap shrink-0"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                    Fit Rejected
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (nextStage.isReviewDecision) {
+                      if (!isExpanded) {
+                        onToggleExpand(item.id);
+                      }
+                    } else {
+                      onToggleStage(item.id, nextStage.id, true);
+                    }
+                  }}
+                  data-testid={`done-next-stage-btn-${item.pc9}`}
+                  className="liquid-btn flex-1 min-w-0 sm:flex-none sm:min-w-[168px] min-h-[38px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-full text-[11px] font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-xs whitespace-nowrap truncate cursor-pointer"
+                >
+                  {nextStage.isReviewDecision
+                    ? `Review: ${nextStage.label}`
+                    : `Done: ${nextStage.label}`}
+                </button>
+              </div>
             ) : (
               <span className="flex-1 sm:flex-none inline-flex items-center justify-center sm:justify-start gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 px-2.5 py-1.5 whitespace-nowrap">
                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -267,24 +394,26 @@ export const SampleCard = memo(function SampleCard({
               </span>
             )}
 
-            <button
-              type="button"
-              disabled={isPdfExtracting}
-              onClick={() => onRequestUploadDhlPdf(item.id)}
-              aria-label={`Upload DHL PDF for ${item.pc9}`}
-              title="Upload DHL PDF to extract AWB number"
-              data-testid={`dhl-pdf-btn-${item.pc9}`}
-              className="liquid-btn min-h-[38px] min-w-[36px] sm:min-h-[36px] sm:min-w-0 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-full text-xs font-semibold border border-emerald-600/25 dark:border-emerald-400/25 bg-emerald-50/80 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {isPdfExtracting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span className="hidden xl:inline">
-                {isPdfExtracting ? 'Reading...' : 'DHL PDF'}
-              </span>
-            </button>
+            {isAwbRequired && (
+              <button
+                type="button"
+                disabled={isPdfExtracting}
+                onClick={() => onRequestUploadDhlPdf(item.id)}
+                aria-label={`Upload DHL PDF for ${item.pc9}`}
+                title="Upload DHL PDF to extract AWB number"
+                data-testid={`dhl-pdf-btn-${item.pc9}`}
+                className="liquid-btn min-h-[38px] min-w-[36px] sm:min-h-[36px] sm:min-w-0 inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-full text-xs font-semibold border border-emerald-600/25 dark:border-emerald-400/25 bg-emerald-50/80 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isPdfExtracting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden xl:inline">
+                  {isPdfExtracting ? 'Reading...' : 'DHL PDF'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -316,7 +445,10 @@ export const SampleCard = memo(function SampleCard({
       </div>
 
       {isExpanded && (
-        <div className="border-t border-slate-900/8 dark:border-white/10 bg-white/35 dark:bg-slate-950/30 px-4 py-4 rounded-b-2xl">
+        <div
+          data-testid={`stages-panel-${item.pc9}`}
+          className="border-t border-slate-900/8 dark:border-white/10 bg-white/35 dark:bg-slate-950/30 px-4 py-4 rounded-b-2xl"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs text-slate-600 dark:text-slate-400">
             <span>
               Last updated by{' '}
@@ -337,19 +469,50 @@ export const SampleCard = memo(function SampleCard({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5">
-            {stages.map((stage, idx) => {
+            {gridStages.map((stage, idx) => {
               const entry = item.stages?.[stage.id] || {
                 checked: false,
                 date: '',
                 updatedBy: '',
               };
+              const isStageRejected = stage.isReviewDecision && entry.outcome === 'rejected';
+              const isStageApproved = stage.isReviewDecision && entry.outcome === 'approved';
+              const awbEntry = item.stages?.awb || {
+                checked: false,
+                date: '',
+                updatedBy: '',
+              };
+              const shrinkageEntry = item.stages?.shrinkage_done || {
+                checked: false,
+                date: '',
+                updatedBy: '',
+              };
+
+              const remarksValue = stage.isReviewDecision
+                ? reviewRemarksDraft
+                : dispatchRemarksDraft;
+              const setRemarksValue = stage.isReviewDecision
+                ? setReviewRemarksDraft
+                : setDispatchRemarksDraft;
+
               return (
                 <div
                   key={stage.id}
+                  data-testid={`stage-tile-${stage.id}-${item.pc9}`}
                   className={`liquid-tile rounded-xl p-3 ${
-                    entry.checked
-                      ? 'border-emerald-500/35 dark:border-emerald-400/35 bg-emerald-500/[0.06] dark:bg-emerald-400/[0.08]'
-                      : ''
+                    stage.subAwbStageId || stage.subShrinkageStageId
+                      ? 'sm:col-span-2'
+                      : stage.isReviewDecision
+                        ? 'sm:col-span-2 lg:col-span-1 xl:col-span-2'
+                        : ''
+                  } ${
+                    isStageRejected
+                      ? 'border-rose-500/40 dark:border-rose-400/40 bg-rose-500/[0.06] dark:bg-rose-400/[0.08]'
+                      : entry.checked || isStageApproved
+                        ? 'border-emerald-500/35 dark:border-emerald-400/35 bg-emerald-500/[0.06] dark:bg-emerald-400/[0.08]'
+                        : stage.isRework
+                          ? 'border-amber-500/35 dark:border-amber-400/35 bg-amber-500/[0.05] dark:bg-amber-400/[0.07]'
+                          : ''
                   }`}
                 >
                   <label className="flex items-start gap-2 cursor-pointer">
@@ -369,6 +532,62 @@ export const SampleCard = memo(function SampleCard({
                       {stage.label}
                     </span>
                   </label>
+
+                  {stage.isReviewDecision && (
+                    <div className="mt-2.5 space-y-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetReviewOutcome(
+                              item.id,
+                              stage.id,
+                              entry.outcome === 'approved' ? '' : 'approved',
+                            )
+                          }
+                          data-testid={`fit-approve-btn-${item.pc9}`}
+                          className={`liquid-btn flex-1 min-h-[34px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                            entry.outcome === 'approved'
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                              : 'border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/75 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Approve</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetReviewOutcome(
+                              item.id,
+                              stage.id,
+                              entry.outcome === 'rejected' ? '' : 'rejected',
+                            )
+                          }
+                          data-testid={`fit-reject-btn-${item.pc9}`}
+                          className={`liquid-btn flex-1 min-h-[34px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                            entry.outcome === 'rejected'
+                              ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                              : 'border-rose-600/30 dark:border-rose-400/30 bg-rose-50/75 dark:bg-rose-500/12 text-rose-800 dark:text-rose-200 hover:bg-rose-100/90 dark:hover:bg-rose-500/20'
+                          }`}
+                        >
+                          <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+
+                      {entry.outcome === 'rejected' && (
+                        <div
+                          data-testid={`fit-rejected-note-${item.pc9}`}
+                          className="text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                        >
+                          {isFitReworkReview
+                            ? 'Rejected — complete rework stages (Resewing → Fit Approved) to unlock dispatch.'
+                            : 'Rejected — no further dispatch stages.'}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {stage.isAwb ? (
                     <div className="mt-2.5 space-y-2">
@@ -432,6 +651,177 @@ export const SampleCard = memo(function SampleCard({
                     <div className="mt-2 text-[11px] text-slate-400 dark:text-slate-500">
                       Pending
                     </div>
+                  )}
+
+                  {stage.subShrinkageStageId === 'shrinkage_done' && (
+                    <div
+                      data-testid={`fabric-shrinkage-subsection-${item.pc9}`}
+                      className="mt-3 pt-2.5 border-t border-slate-900/10 dark:border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={shrinkageEntry.checked}
+                            onChange={(e) =>
+                              onToggleStage(item.id, 'shrinkage_done', e.target.checked)
+                            }
+                            aria-label={`${shrinkageStageDef?.label || 'Shrinkage Done'} for ${item.pc9}`}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-emerald-600 dark:accent-emerald-400 cursor-pointer shrink-0"
+                          />
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {shrinkageStageDef?.label || 'Shrinkage Done'}
+                          </span>
+                        </label>
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            shrinkageEntry.checked
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {shrinkageEntry.checked ? 'Done' : 'Pending'}
+                        </span>
+                      </div>
+
+                      {shrinkageEntry.checked && (
+                        <div className="space-y-1">
+                          <input
+                            type="datetime-local"
+                            value={shrinkageEntry.date || ''}
+                            onChange={(e) =>
+                              onUpdateStageDate(item.id, 'shrinkage_done', e.target.value)
+                            }
+                            aria-label={`Shrinkage Done completion timestamp for ${item.pc9}`}
+                            className="w-full rounded-lg border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-2 py-1.5 sm:py-1 text-xs sm:text-[11px] font-mono text-slate-700 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900"
+                          />
+                          {shrinkageEntry.updatedBy && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Updated by {shrinkageEntry.updatedBy}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {stage.subAwbStageId === 'awb' && (
+                    <div
+                      data-testid={`sending-awb-subsection-${item.pc9}`}
+                      className="mt-3 pt-2.5 border-t border-slate-900/10 dark:border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={awbEntry.checked}
+                            onChange={(e) =>
+                              onToggleStage(item.id, 'awb', e.target.checked)
+                            }
+                            aria-label={`${awbStageDef?.label || 'AWB / Sent'} for ${item.pc9}`}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-emerald-600 dark:accent-emerald-400 cursor-pointer shrink-0"
+                          />
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {awbStageDef?.label || 'AWB / Sent'}
+                          </span>
+                        </label>
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            awbEntry.checked
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {awbEntry.checked ? 'Sent' : 'Pending'}
+                        </span>
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          onSaveAwb(item.id, awbDraft.trim());
+                        }}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={awbDraft}
+                          onChange={(e) => setAwbDraft(e.target.value)}
+                          placeholder="AWB #"
+                          aria-label={`AWB number for ${item.pc9}`}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-2.5 py-2 sm:py-1 text-sm sm:text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900"
+                        />
+                        <button
+                          type="submit"
+                          className="liquid-btn min-h-[38px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white cursor-pointer shrink-0"
+                        >
+                          Save
+                        </button>
+                      </form>
+
+                      <button
+                        type="button"
+                        disabled={isPdfExtracting}
+                        onClick={() => onRequestUploadDhlPdf(item.id)}
+                        data-testid={`dhl-pdf-stage-btn-${item.pc9}`}
+                        className="w-full liquid-btn min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-emerald-600/25 dark:border-emerald-400/25 bg-emerald-50/75 dark:bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer"
+                      >
+                        {isPdfExtracting ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                        ) : (
+                          <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{isPdfExtracting ? 'Extracting AWB...' : 'Upload DHL PDF'}</span>
+                      </button>
+
+                      {awbEntry.checked && (
+                        <div className="space-y-1">
+                          <input
+                            type="datetime-local"
+                            value={awbEntry.date || ''}
+                            onChange={(e) =>
+                              onUpdateStageDate(item.id, 'awb', e.target.value)
+                            }
+                            aria-label={`AWB / Sent completion timestamp for ${item.pc9}`}
+                            className="w-full rounded-lg border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-2 py-1.5 sm:py-1 text-xs sm:text-[11px] font-mono text-slate-700 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900"
+                          />
+                          {awbEntry.updatedBy && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Updated by {awbEntry.updatedBy}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {stage.hasRemarks && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onSaveStageRemarks(item.id, stage.id, remarksValue);
+                      }}
+                      className="mt-2.5 pt-2 border-t border-slate-900/8 dark:border-white/8 flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={remarksValue}
+                        onChange={(e) => setRemarksValue(e.target.value)}
+                        placeholder={
+                          stage.isReviewDecision ? 'Review remarks...' : 'Dispatch / AWB remarks...'
+                        }
+                        aria-label={`${stage.label} remarks for ${item.pc9}`}
+                        data-testid={`remarks-input-${stage.id}-${item.pc9}`}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 sm:py-1 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900"
+                      />
+                      <button
+                        type="submit"
+                        data-testid={`remarks-save-${stage.id}-${item.pc9}`}
+                        className="liquid-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer shrink-0"
+                      >
+                        Save
+                      </button>
+                    </form>
                   )}
                 </div>
               );

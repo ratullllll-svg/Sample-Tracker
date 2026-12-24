@@ -141,7 +141,7 @@ export function buildCombinedActivityHistory({
   }
 
   for (const item of items) {
-    const stages = getStagesFor(item.brand, item.category);
+    const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
     let hasStageTimestamp = false;
 
     for (const stage of stages) {

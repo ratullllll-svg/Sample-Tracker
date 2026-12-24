@@ -42,13 +42,25 @@ import {
   getSampleTypeFilterOptions,
   getSeasonFilterOptions,
   getStagesFor,
+  getStatusFilterDisplayLabel,
+  getStatusFilterOptions,
   groupAndOrganizeSamples,
+  isGeneralNoAwbSample,
+  isGeneralSealerOrFitSample,
+  isGllLfGdPdReviewSample,
+  isGllLfMsClusterSample,
+  isProtoReviewSample,
   mergeStagesForCategory,
   nowLocalInput,
   paginateSampleGroups,
   reorderSampleItems,
   sanitizeWorkspaceId,
   sortDraftsDateWise,
+  STAGES_GENERAL_NO_AWB,
+  STAGES_GENERAL_SEALER_FIT_ALL,
+  STAGES_GLL_LF_GD_PD_ALL,
+  STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW,
+  STAGES_PROTO_ALL,
   type BulkEditSamplePatch,
   type ReviewDraftItem,
 } from './utils/samplingDomain';
@@ -654,10 +666,23 @@ export default function App() {
     [seasonOptions, seasonFilter],
   );
 
+  const statusOptions = useMemo(
+    () => getStatusFilterOptions(items, activeBrand, activeCategoryConfig.id),
+    [items, activeBrand, activeCategoryConfig.id],
+  );
+
+  const effectiveStatusFilter: StatusFilter = useMemo(
+    () =>
+      statusOptions.some((option) => option.key === statusFilter)
+        ? statusFilter
+        : 'all',
+    [statusOptions, statusFilter],
+  );
+
   const hasActiveFilters =
     sampleTypeFilter !== 'all' ||
     seasonFilter !== 'all' ||
-    statusFilter !== 'all' ||
+    effectiveStatusFilter !== 'all' ||
     searchQuery.trim().length > 0;
 
   const activeDashboardFilterLabel = useMemo(() => {
@@ -668,13 +693,15 @@ export default function App() {
     if (seasonFilter !== 'all' && activeSeasonOption) {
       parts.push(activeSeasonOption.label);
     }
-    if (statusFilter !== 'all') {
-      const statusLabels: Record<Exclude<StatusFilter, 'all'>, string> = {
-        in_progress: 'In Progress',
-        pending: 'Not Started',
-        completed: 'Completed',
-      };
-      parts.push(statusLabels[statusFilter]);
+    if (effectiveStatusFilter !== 'all') {
+      const statusLabel = getStatusFilterDisplayLabel(
+        effectiveStatusFilter,
+        activeBrand,
+        activeCategoryConfig.id,
+      );
+      if (statusLabel) {
+        parts.push(statusLabel);
+      }
     }
     if (deferredSearchQuery.trim()) {
       parts.push(`"${deferredSearchQuery.trim()}"`);
@@ -685,7 +712,9 @@ export default function App() {
     activeSampleTypeOption,
     seasonFilter,
     activeSeasonOption,
-    statusFilter,
+    effectiveStatusFilter,
+    activeBrand,
+    activeCategoryConfig.id,
     deferredSearchQuery,
   ]);
 
@@ -696,7 +725,7 @@ export default function App() {
         activeBrand,
         activeCategoryConfig.id,
         deferredSearchQuery,
-        statusFilter,
+        effectiveStatusFilter,
         sampleTypeFilter,
         seasonFilter,
       ),
@@ -705,7 +734,7 @@ export default function App() {
       activeBrand,
       activeCategoryConfig.id,
       deferredSearchQuery,
-      statusFilter,
+      effectiveStatusFilter,
       sampleTypeFilter,
       seasonFilter,
     ],
@@ -756,16 +785,75 @@ export default function App() {
     return () => observer.disconnect();
   }, [hasMoreCards, renderedCardCount]);
 
-  const activeStages = useMemo(
-    () => getStagesFor(activeBrand, activeCategoryConfig.id),
-    [activeBrand, activeCategoryConfig.id],
-  );
-
   const visibleSelectedItems = useMemo(
     () => visibleItems.filter((item) => selectedIds.has(item.id)),
     [visibleItems, selectedIds],
   );
   const visibleSelectedCount = visibleSelectedItems.length;
+
+  const activeStages = useMemo(() => {
+    if (
+      activeCategoryConfig.id === 'general' &&
+      (sampleTypeFilter === 'sealer' ||
+        sampleTypeFilter === 'fit' ||
+        visibleSelectedItems.some((item) =>
+          isGeneralSealerOrFitSample(item.brand, item.category, item.sampleType),
+        ))
+    ) {
+      return STAGES_GENERAL_SEALER_FIT_ALL;
+    }
+    if (
+      activeCategoryConfig.id === 'general' &&
+      ((visibleSelectedItems.length > 0 &&
+        visibleSelectedItems.every((item) =>
+          isGeneralNoAwbSample(item.brand, item.category, item.sampleType),
+        )) ||
+        (visibleSelectedItems.length === 0 &&
+          (['merchant', 'test', 'retest', 'development', 'sample_copy', 'counter'].includes(
+            sampleTypeFilter,
+          ) ||
+            (visibleItems.length > 0 &&
+              visibleItems.every((item) =>
+                isGeneralNoAwbSample(item.brand, item.category, item.sampleType),
+              )))))
+    ) {
+      return STAGES_GENERAL_NO_AWB;
+    }
+    if (
+      activeCategoryConfig.id === 'proto' &&
+      (visibleSelectedItems.length === 0 ||
+        visibleSelectedItems.some((item) =>
+          isProtoReviewSample(item.brand, item.category, item.sampleType),
+        ))
+    ) {
+      return STAGES_PROTO_ALL;
+    }
+    if (activeBrand === 'levis' && activeCategoryConfig.id === 'gll_lf_ms') {
+      if (
+        sampleTypeFilter === 'gd_pd_copy' ||
+        sampleTypeFilter === 'gll_gd_pd' ||
+        sampleTypeFilter === 'lf_gd_pd' ||
+        visibleSelectedItems.some((item) =>
+          isGllLfGdPdReviewSample(item.brand, item.category, item.sampleType),
+        )
+      ) {
+        return STAGES_GLL_LF_GD_PD_ALL;
+      }
+      if (
+        sampleTypeFilter === 'cluster_copy' ||
+        sampleTypeFilter === 'gll_cluster' ||
+        sampleTypeFilter === 'lf_cluster' ||
+        sampleTypeFilter === 'ms' ||
+        (visibleSelectedItems.length > 0 &&
+          visibleSelectedItems.every((item) =>
+            isGllLfMsClusterSample(item.brand, item.category, item.sampleType),
+          ))
+      ) {
+        return STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW;
+      }
+    }
+    return getStagesFor(activeBrand, activeCategoryConfig.id);
+  }, [activeBrand, activeCategoryConfig.id, sampleTypeFilter, visibleItems, visibleSelectedItems]);
 
   const allVisibleSelected =
     visibleItems.length > 0 && visibleSelectedCount === visibleItems.length;
@@ -966,6 +1054,7 @@ export default function App() {
   const handleSelectBrand = (brand: BrandId) => {
     setActiveBrand(brand);
     setActiveCategory(BRANDS[brand].categories[0].id);
+    setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
     setSelectedIds(new Set());
@@ -975,6 +1064,7 @@ export default function App() {
 
   const handleSelectCategory = (category: CategoryId) => {
     setActiveCategory(category);
+    setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
     setSelectedIds(new Set());
@@ -1019,10 +1109,23 @@ export default function App() {
     const target = items.find((i) => i.id === itemId);
     if (!target) return;
     const stageLabel =
-      getStagesFor(target.brand, target.category).find((s) => s.id === stageId)?.label ||
-      stageId;
+      getStagesFor(target.brand, target.category, target.sampleType, target.stages).find(
+        (s) => s.id === stageId,
+      )?.label || stageId;
     const timestamp = nowLocalInput();
     const actor = currentUser || 'Team';
+    const prevEntry = target.stages[stageId];
+    const nextEntry: SampleItem['stages'][string] = {
+      checked,
+      date: checked ? prevEntry?.date || timestamp : '',
+      updatedBy: checked ? actor : '',
+    };
+    if (checked && (prevEntry?.outcome === 'approved' || prevEntry?.outcome === 'rejected')) {
+      nextEntry.outcome = prevEntry.outcome;
+    }
+    if (prevEntry?.remarks) {
+      nextEntry.remarks = prevEntry.remarks;
+    }
 
     const updatedItem: SampleItem = {
       ...target,
@@ -1030,11 +1133,7 @@ export default function App() {
       lastUpdatedAt: timestamp,
       stages: {
         ...target.stages,
-        [stageId]: {
-          checked,
-          date: checked ? target.stages[stageId]?.date || timestamp : '',
-          updatedBy: checked ? actor : '',
-        },
+        [stageId]: nextEntry,
       },
     };
 
@@ -1062,6 +1161,149 @@ export default function App() {
 
     showToast(
       `${target.pc9}: ${stageLabel} ${checked ? 'marked done' : 'reopened'}`,
+      'success',
+    );
+  };
+
+  const handleSetReviewOutcome = (
+    itemId: string,
+    stageId: string,
+    outcome: 'approved' | 'rejected' | '',
+  ) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
+    const timestamp = nowLocalInput();
+    const actor = currentUser || 'Team';
+    const prevEntry = target.stages[stageId];
+    const isDecided = outcome === 'approved' || outcome === 'rejected';
+    const nextEntry: SampleItem['stages'][string] = {
+      checked: isDecided,
+      date: isDecided ? prevEntry?.date || timestamp : '',
+      updatedBy: isDecided ? actor : '',
+    };
+    if (isDecided) {
+      nextEntry.outcome = outcome;
+    }
+    if (prevEntry?.remarks) {
+      nextEntry.remarks = prevEntry.remarks;
+    }
+
+    const updatedItem: SampleItem = {
+      ...target,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+      stages: {
+        ...target.stages,
+        [stageId]: nextEntry,
+      },
+    };
+
+    const isProto = stageId === 'fit_review';
+    const reviewLabel = isProto ? 'Fit Review' : 'Fit / Finish Review';
+    const actionText =
+      outcome === 'approved'
+        ? `${actor} approved ${reviewLabel} on ${target.pc9}`
+        : outcome === 'rejected'
+          ? `${actor} rejected ${reviewLabel} on ${target.pc9}`
+          : `${actor} reopened ${reviewLabel} on ${target.pc9}`;
+
+    const { nextActivity, nextLog } = commitState(
+      (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
+      actionText,
+      {
+        actionType: isDecided ? 'stage_done' : 'stage_undo',
+        brand: target.brand,
+        category: target.category,
+        pc9: target.pc9,
+      },
+    );
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    showToast(
+      outcome === 'approved'
+        ? `${target.pc9}: ${isProto ? 'Fit Approved' : 'Fit/Finish Approved'} — dispatch stages unlocked`
+        : outcome === 'rejected'
+          ? isProto
+            ? `${target.pc9}: Fit Rejected — rework stages unlocked`
+            : `${target.pc9}: Fit/Finish Rejected`
+          : `${target.pc9}: ${reviewLabel} reopened`,
+      outcome === 'rejected' ? 'info' : 'success',
+    );
+  };
+
+  const handleSaveStageRemarks = (
+    itemId: string,
+    stageId: string,
+    remarksRaw: string,
+  ) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
+    const cleanRemarks = String(remarksRaw || '').trim().slice(0, 240);
+    const actor = currentUser || 'Team';
+    const timestamp = nowLocalInput();
+    const prevEntry = target.stages[stageId] || {
+      checked: false,
+      date: '',
+      updatedBy: '',
+    };
+    const nextEntry: SampleItem['stages'][string] = {
+      checked: Boolean(prevEntry.checked),
+      date: prevEntry.date || '',
+      updatedBy: prevEntry.updatedBy || '',
+    };
+    if (prevEntry.outcome === 'approved' || prevEntry.outcome === 'rejected') {
+      nextEntry.outcome = prevEntry.outcome;
+    }
+    if (cleanRemarks) {
+      nextEntry.remarks = cleanRemarks;
+    }
+
+    const updatedItem: SampleItem = {
+      ...target,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+      stages: {
+        ...target.stages,
+        [stageId]: nextEntry,
+      },
+    };
+
+    const { nextActivity, nextLog } = commitState(
+      (prev) => prev.map((item) => (item.id === itemId ? updatedItem : item)),
+      cleanRemarks
+        ? `${actor} saved remarks on ${target.pc9}`
+        : `${actor} cleared remarks on ${target.pc9}`,
+      {
+        actionType: 'other',
+        brand: target.brand,
+        category: target.category,
+        pc9: target.pc9,
+      },
+    );
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      await fsSync.updateSampleProgressInCloud(workspaceId, updatedItem);
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    showToast(
+      cleanRemarks ? `Saved remarks on ${target.pc9}` : `Cleared remarks on ${target.pc9}`,
       'success',
     );
   };
@@ -1252,6 +1494,7 @@ export default function App() {
       (prev) =>
         prev.map((item) => {
           if (!idSet.has(item.id)) return item;
+          const prevStage = item.stages[stageId];
           const updated: SampleItem = {
             ...item,
             lastUpdatedBy: actor,
@@ -1259,8 +1502,10 @@ export default function App() {
             stages: {
               ...item.stages,
               [stageId]: {
+                ...(prevStage?.outcome ? { outcome: prevStage.outcome } : {}),
+                ...(prevStage?.remarks ? { remarks: prevStage.remarks } : {}),
                 checked: true,
-                date: item.stages[stageId]?.date || timestamp,
+                date: prevStage?.date || timestamp,
                 updatedBy: actor,
               },
             },
@@ -1378,6 +1623,7 @@ export default function App() {
         payload.brand,
         payload.category,
         existing.stages,
+        payload.sampleType,
       );
       if (payload.awbNumber && nextStages.awb && !nextStages.awb.checked) {
         nextStages.awb = {
@@ -1443,7 +1689,11 @@ export default function App() {
     }
 
     const newId = `man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const baseStages = buildEmptyStages(payload.brand, payload.category);
+    const baseStages = buildEmptyStages(
+      payload.brand,
+      payload.category,
+      payload.sampleType,
+    );
     if (payload.awbNumber && baseStages.awb) {
       baseStages.awb = { checked: true, date: timestamp, updatedBy: actor };
     }
@@ -1616,10 +1866,18 @@ export default function App() {
 
   const handleExportView = async () => {
     try {
+      const activeStatusLabel =
+        effectiveStatusFilter !== 'all'
+          ? getStatusFilterDisplayLabel(
+              effectiveStatusFilter,
+              activeBrand,
+              activeCategoryConfig.id,
+            ) || ''
+          : '';
       const filterLabel = [
         sampleTypeFilter !== 'all' ? activeSampleTypeOption?.label : '',
         seasonFilter !== 'all' ? activeSeasonOption?.label : '',
-        statusFilter !== 'all' ? statusFilter : '',
+        activeStatusLabel,
         searchQuery.trim() ? 'search' : '',
       ]
         .filter(Boolean)
@@ -1803,6 +2061,8 @@ export default function App() {
   const latestHandlersRef = useRef({
     handleToggleStage,
     handleUpdateStageDate,
+    handleSetReviewOutcome,
+    handleSaveStageRemarks,
     handleSaveAwb,
     handleUploadDhlPdfForSample,
     handleDropOnItem,
@@ -1811,6 +2071,8 @@ export default function App() {
   latestHandlersRef.current = {
     handleToggleStage,
     handleUpdateStageDate,
+    handleSetReviewOutcome,
+    handleSaveStageRemarks,
     handleSaveAwb,
     handleUploadDhlPdfForSample,
     handleDropOnItem,
@@ -1825,6 +2087,16 @@ export default function App() {
   const stableUpdateStageDate = useCallback(
     (itemId: string, stageId: string, dateValue: string) =>
       latestHandlersRef.current.handleUpdateStageDate(itemId, stageId, dateValue),
+    [],
+  );
+  const stableSetReviewOutcome = useCallback(
+    (itemId: string, stageId: string, outcome: 'approved' | 'rejected' | '') =>
+      latestHandlersRef.current.handleSetReviewOutcome(itemId, stageId, outcome),
+    [],
+  );
+  const stableSaveStageRemarks = useCallback(
+    (itemId: string, stageId: string, remarks: string) =>
+      latestHandlersRef.current.handleSaveStageRemarks(itemId, stageId, remarks),
     [],
   );
   const stableSaveAwb = useCallback(
@@ -2071,21 +2343,40 @@ export default function App() {
                   </select>
 
                   <label htmlFor="status-filter" className="sr-only">
-                    Filter by completion status
+                    Filter by completion status or sampling stage
                   </label>
                   <select
                     id="status-filter"
-                    value={statusFilter}
+                    data-testid="status-filter"
+                    value={effectiveStatusFilter}
                     onChange={(e) => {
                       setStatusFilter(e.target.value as StatusFilter);
                       setVisibleCardLimit(getInitialCardBudget());
                     }}
+                    aria-label="Filter by completion status or sampling stage"
                     className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
-                    <option value="all">All Statuses</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="pending">Not Started</option>
-                    <option value="completed">Completed</option>
+                    <option value="all">
+                      All Statuses ({statusOptions.find((o) => o.key === 'all')?.count ?? 0})
+                    </option>
+                    <optgroup label="Overall Status">
+                      {statusOptions
+                        .filter((o) => o.group === 'overall')
+                        .map((option) => (
+                          <option key={option.key} value={option.key}>
+                            {option.label} ({option.count})
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="By Sampling Stage">
+                      {statusOptions
+                        .filter((o) => o.group === 'stage')
+                        .map((option) => (
+                          <option key={option.key} value={option.key}>
+                            {option.label} ({option.count})
+                          </option>
+                        ))}
+                    </optgroup>
                   </select>
 
                   <label htmlFor="sample-type-filter" className="sr-only">
@@ -2274,6 +2565,8 @@ export default function App() {
                 onToggleExpand={handleToggleExpand}
                 onToggleStage={stableToggleStage}
                 onUpdateStageDate={stableUpdateStageDate}
+                onSetReviewOutcome={stableSetReviewOutcome}
+                onSaveStageRemarks={stableSaveStageRemarks}
                 onSaveAwb={stableSaveAwb}
                 onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
                 isPdfExtracting={pdfExtractingItemId === item.id}
@@ -2316,6 +2609,8 @@ export default function App() {
                         onToggleExpand={handleToggleExpand}
                         onToggleStage={stableToggleStage}
                         onUpdateStageDate={stableUpdateStageDate}
+                        onSetReviewOutcome={stableSetReviewOutcome}
+                        onSaveStageRemarks={stableSaveStageRemarks}
                         onSaveAwb={stableSaveAwb}
                         onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
                         isPdfExtracting={pdfExtractingItemId === item.id}

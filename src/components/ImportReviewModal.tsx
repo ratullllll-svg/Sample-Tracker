@@ -9,13 +9,19 @@ import {
 } from 'lucide-react';
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
 import {
+  applyCopyTypeToSampleType,
   BRANDS,
   BRAND_ORDER,
+  buildSampleIdentityKey,
   DEFAULT_SEASON_PRESETS,
   extractFaCode,
+  getGllLfCopyLabel,
   isDuplicateSample,
+  isGllOrLfSampleType,
+  isMsSampleType,
   normalizeSeasonLabel,
   parseQtyValue,
+  type GllLfCopyType,
   type ReviewDraftItem,
 } from '../utils/samplingDomain';
 import type { ParsedWorkbookForReview } from '../utils/excelService';
@@ -45,6 +51,7 @@ export function ImportReviewModal({
   const [bulkDeadline, setBulkDeadline] = useState('');
   const [bulkMerch, setBulkMerch] = useState('');
   const [bulkSeason, setBulkSeason] = useState('');
+  const [bulkCopyType, setBulkCopyType] = useState<GllLfCopyType>('gd_pd_copy');
 
   useEffect(() => {
     if (reviewData) {
@@ -61,9 +68,15 @@ export function ImportReviewModal({
       setBulkDeadline(reviewData.detectedDate || '');
       setBulkMerch(reviewData.detectedMerchandiser || currentUser || '');
       setBulkSeason(reviewData.detectedSeason || first?.season || '');
+      setBulkCopyType(
+        reviewData.detectedCopyType && reviewData.detectedCopyType !== 'standard'
+          ? reviewData.detectedCopyType
+          : 'gd_pd_copy',
+      );
     } else {
       setDrafts([]);
       setBulkSeason('');
+      setBulkCopyType('gd_pd_copy');
     }
   }, [reviewData, currentUser]);
 
@@ -72,12 +85,18 @@ export function ImportReviewModal({
     const seenKeys = new Set<string>();
     for (const draft of drafts) {
       const normalizedPc9 = draft.pc9.trim().toLowerCase();
-      const key = `${draft.brand}|${draft.category}|${normalizedPc9}`;
+      const key = buildSampleIdentityKey(
+        draft.brand,
+        draft.category,
+        draft.pc9,
+        draft.sampleType,
+      );
       const existsInTracker = isDuplicateSample(
         draft.brand,
         draft.category,
         draft.pc9,
         existingItems,
+        draft.sampleType,
       );
       const existsEarlierInBatch = Boolean(normalizedPc9) && seenKeys.has(key);
       map.set(draft.draftId, existsInTracker || existsEarlierInBatch);
@@ -216,6 +235,37 @@ export function ImportReviewModal({
     );
   };
 
+  const hasLevisGllOrLfRows = drafts.some(
+    (d) =>
+      d.brand === 'levis' &&
+      d.category === 'gll_lf_ms' &&
+      isGllOrLfSampleType(d.sampleType),
+  );
+
+  const handleApplyCopyType = (nextCopy: GllLfCopyType) => {
+    setBulkCopyType(nextCopy);
+    setDrafts((prev) =>
+      prev.map((row) => {
+        if (!row.selected || row.brand !== 'levis' || row.category !== 'gll_lf_ms') {
+          return row;
+        }
+        if (isMsSampleType(row.sampleType)) {
+          return {
+            ...row,
+            sampleType: applyCopyTypeToSampleType(row.sampleType, 'cluster_copy'),
+          };
+        }
+        if (isGllOrLfSampleType(row.sampleType)) {
+          return {
+            ...row,
+            sampleType: applyCopyTypeToSampleType(row.sampleType, nextCopy),
+          };
+        }
+        return row;
+      }),
+    );
+  };
+
   return (
     <div
       role="dialog"
@@ -323,6 +373,50 @@ export function ImportReviewModal({
               </button>
             </div>
           </div>
+
+          {hasLevisGllOrLfRows && (
+            <div
+              data-testid="import-copy-type-banner"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-900/10 dark:border-white/12 bg-white/65 dark:bg-white/[0.04] px-3.5 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  GLL / LF Copy Type
+                </span>
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  {reviewData.detectedCopyType && reviewData.detectedCopyType !== 'standard'
+                    ? `Detected ${getGllLfCopyLabel(reviewData.detectedCopyType)} from requisition (MS stays Cluster Copy)`
+                    : 'Is this upload GD PD Copy or Cluster Copy? (Both stay separate; MS stays Cluster Copy)'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="apply-import-copy-gd-pd"
+                  onClick={() => handleApplyCopyType('gd_pd_copy')}
+                  className={`liquid-btn px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    bulkCopyType === 'gd_pd_copy'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
+                      : 'border-slate-900/12 dark:border-white/15 bg-white/85 dark:bg-white/10 text-slate-800 dark:text-slate-100 hover:bg-white'
+                  }`}
+                >
+                  Apply GD PD Copy
+                </button>
+                <button
+                  type="button"
+                  data-testid="apply-import-copy-cluster"
+                  onClick={() => handleApplyCopyType('cluster_copy')}
+                  className={`liquid-btn px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    bulkCopyType === 'cluster_copy'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-950 dark:border-white'
+                      : 'border-slate-900/12 dark:border-white/15 bg-white/85 dark:bg-white/10 text-slate-800 dark:text-slate-100 hover:bg-white'
+                  }`}
+                >
+                  Apply Cluster Copy
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">

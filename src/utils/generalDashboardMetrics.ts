@@ -3,6 +3,9 @@ import {
   formatCanonicalDateLabel,
   getItemProgress,
   getStagesFor,
+  isGeneralNoAwbSample,
+  isGeneralSealerOrFitSample,
+  isSampleRejected,
   parseFlexibleDateTimestamp,
 } from './samplingDomain';
 
@@ -128,13 +131,16 @@ export function classifySampleDueDateHealth(
   daysDelta: number | null;
 } {
   const todayDayTs = toUtcDayMidnight(nowMs);
+  const isRejected = isSampleRejected(item);
   const progress = getItemProgress(item);
-  const isSentOrReady = Boolean(
-    item.stages?.awb?.checked ||
-      item.stages?.sending_date?.checked ||
-      item.stages?.ready_to_send?.checked ||
-      (progress.total > 0 && progress.done === progress.total),
-  );
+  const isSentOrReady =
+    !isRejected &&
+    Boolean(
+      item.stages?.awb?.checked ||
+        item.stages?.sending_date?.checked ||
+        item.stages?.ready_to_send?.checked ||
+        (progress.total > 0 && progress.done === progress.total),
+    );
 
   const deadlineDayTs = parseFlexibleDateTimestamp(item.deadline);
   const daysDelta =
@@ -160,7 +166,7 @@ export function classifySampleDueDateHealth(
     };
   }
 
-  if (deadlineDayTs !== null) {
+  if (!isRejected && deadlineDayTs !== null) {
     if (deadlineDayTs < todayDayTs) {
       return {
         status: 'overdue',
@@ -218,7 +224,24 @@ export function computeGeneralDashboardStats(
   const scoped = items.filter(
     (item) => item.brand === brand && item.category === category,
   );
-  const stages = getStagesFor(brand, category);
+  const baseStages = getStagesFor(brand, category);
+  const allGeneralNoAwb =
+    category === 'general' &&
+    scoped.length > 0 &&
+    scoped.every((item) => isGeneralNoAwbSample(brand, category, item.sampleType));
+  const stages = allGeneralNoAwb
+    ? baseStages.filter((s) => s.id !== 'awb')
+    : [...baseStages];
+  if (
+    category === 'general' &&
+    scoped.some((item) => isGeneralSealerOrFitSample(brand, category, item.sampleType)) &&
+    !stages.some((s) => s.id === 'fit_finish_review')
+  ) {
+    const readyIdx = stages.findIndex((s) => s.id === 'ready_for_review');
+    const reviewStage = { id: 'fit_finish_review', label: 'Fit / Finish Review' };
+    if (readyIdx >= 0) stages.splice(readyIdx + 1, 0, reviewStage);
+    else stages.push(reviewStage);
+  }
   const checked = (item: SampleItem, stageId: string) =>
     Boolean(item.stages?.[stageId]?.checked);
 
@@ -334,7 +357,17 @@ export function computeGeneralDashboardStats(
     { id: 'wash_received', label: 'Wash Received', val: count((i) => checked(i, 'wash_received')), tone: 'info', section: 'production' },
     { id: 'in_finishing', label: 'In Finishing', val: count((i) => checked(i, 'in_finishing')), tone: 'neutral', section: 'production' },
     { id: 'ready_to_send', label: 'Ready to Send', val: count((i) => checked(i, 'ready_to_send')), tone: 'success', section: 'production' },
-    { id: 'awb_recorded', label: 'AWB Recorded', val: awbRecordedCount, tone: 'success', section: 'production' },
+    ...(!allGeneralNoAwb || awbRecordedCount > 0
+      ? [
+          {
+            id: 'awb_recorded',
+            label: 'AWB Recorded',
+            val: awbRecordedCount,
+            tone: 'success' as const,
+            section: 'production' as const,
+          },
+        ]
+      : []),
   ];
 
   const stageBreakdown: StageBreakdownMetric[] = stages.map((stage) => {

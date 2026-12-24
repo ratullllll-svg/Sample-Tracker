@@ -87,18 +87,27 @@ export function sanitizeStagesMap(
   brand: BrandId,
   category: CategoryId,
   stages: Record<string, StageProgressEntry> | undefined,
+  sampleType?: string,
 ): Record<string, StageProgressEntry> {
-  const base = buildEmptyStages(brand, category);
+  const base = buildEmptyStages(brand, category, sampleType);
   if (!stages || typeof stages !== 'object') return base;
   const result: Record<string, StageProgressEntry> = {};
   const allowedKeys = Object.keys(base).slice(0, 20);
   for (const key of allowedKeys) {
     const entry = stages[key];
-    result[key] = {
+    const clean: StageProgressEntry = {
       checked: Boolean(entry?.checked),
       date: truncateStr(entry?.date, 40, ''),
       updatedBy: truncateStr(entry?.updatedBy, 80, ''),
     };
+    if (entry?.outcome === 'approved' || entry?.outcome === 'rejected') {
+      clean.outcome = entry.outcome;
+    }
+    const cleanRemarks = truncateStr(entry?.remarks, 240, '');
+    if (cleanRemarks) {
+      clean.remarks = cleanRemarks;
+    }
+    result[key] = clean;
   }
   return result;
 }
@@ -133,7 +142,7 @@ export function toFirestoreSamplePayload(
     merchandiser: truncateStr(item.merchandiser, 80, ''),
     awbNumber: truncateStr(item.awbNumber, 80, ''),
     sortOrder: safeSort,
-    stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+    stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
     lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
     lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
     createdAt: timestampValue,
@@ -176,7 +185,7 @@ export function fromFirestoreSampleDoc(
     deadline: String(data.deadline ?? ''),
     merchandiser: String(data.merchandiser ?? ''),
     awbNumber: String(data.awbNumber ?? ''),
-    stages: sanitizeStagesMap(brand, category, rawStages),
+    stages: sanitizeStagesMap(brand, category, rawStages, String(data.sampleType ?? '')),
     lastUpdatedBy: String(data.lastUpdatedBy ?? 'Team'),
     lastUpdatedAt: String(data.lastUpdatedAt ?? ''),
   };
@@ -305,7 +314,7 @@ export async function updateSampleProgressInCloud(
   try {
     await updateDoc(doc(db, 'workspaces', safeWs, 'samples', safeId), {
       awbNumber: truncateStr(item.awbNumber, 80, ''),
-      stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+      stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
       lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
       lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
       updatedAt: serverTimestamp(),
@@ -341,7 +350,7 @@ export async function updateSampleDetailsInCloud(
       deadline: truncateStr(item.deadline, 40, ''),
       merchandiser: truncateStr(item.merchandiser, 80, ''),
       awbNumber: truncateStr(item.awbNumber, 80, ''),
-      stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+      stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
       lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
       lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
       updatedAt: serverTimestamp(),
@@ -363,7 +372,7 @@ export async function bulkUpdateSamplesProgressInCloud(
     for (const item of updatedItems.slice(0, 400)) {
       const safeId = sanitizeFirestoreId(item.id, 'sample');
       batch.update(doc(db, 'workspaces', safeWs, 'samples', safeId), {
-        stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+        stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
         lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
         lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
         updatedAt: serverTimestamp(),
@@ -403,7 +412,7 @@ export async function bulkUpdateSamplesDetailsInCloud(
           deadline: truncateStr(item.deadline, 40, ''),
           merchandiser: truncateStr(item.merchandiser, 80, ''),
           awbNumber: truncateStr(item.awbNumber, 80, ''),
-          stages: sanitizeStagesMap(item.brand, item.category, item.stages),
+          stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
           lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
           lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
           updatedAt: serverTimestamp(),

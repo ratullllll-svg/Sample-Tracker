@@ -1,5 +1,10 @@
 import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
-import { getItemProgress, parseFlexibleDateTimestamp } from './samplingDomain';
+import {
+  getItemProgress,
+  isGeneralSealerOrFitSample,
+  isSampleRejected,
+  parseFlexibleDateTimestamp,
+} from './samplingDomain';
 
 export type SlaAlertRuleId =
   | 'due_date_over'
@@ -83,9 +88,12 @@ const GENERAL_ALERT_BRANDS = new Set<BrandId>(['levis', 'orbico', 'liverpool']);
  * - All other categories (e.g. `cs_sms`): no SLA notifications.
  */
 export function getAllowedSlaRulesForSample(
-  item: Pick<SampleItem, 'brand' | 'category'>,
+  item: Pick<SampleItem, 'brand' | 'category'> & { sampleType?: string },
 ): SlaAlertRuleId[] {
   if (item.category === 'general' && GENERAL_ALERT_BRANDS.has(item.brand)) {
+    if (isGeneralSealerOrFitSample(item.brand, item.category, item.sampleType)) {
+      return ['due_date_over', 'sewing_input_overdue', 'wash_receive_overdue'];
+    }
     return [...ALL_SLA_RULES];
   }
   if (item.category === 'proto' || item.category === 'gll_lf_ms') {
@@ -195,9 +203,10 @@ export function computeSlaAlertsForSample(
     });
   };
 
-  // 1. Due date over (General Sampling only; only if sample is not fully completed and not already sent)
+  // 1. Due date over (General Sampling only; skip completed, sent, or Fit/Finish rejected)
   const isSentOrDone =
     isCompleted ||
+    isSampleRejected(item) ||
     Boolean(item.stages?.sending_date?.checked) ||
     Boolean(item.stages?.awb?.checked);
 
