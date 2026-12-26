@@ -6,7 +6,7 @@
 2. **Identity Integrity**: `ownerId` on workspaces and samples, `userId` on user profiles, and `addedBy` on member records must equal `request.auth.uid` on creation and remain immutable on update.
 3. **Verified Email Requirement**: All writes require `request.auth.token.email_verified == true`. Bootstrapped admin (`rahatulhasan644@gmail.com`) is verified with both email match AND `email_verified == true`.
 4. **No Self-Assigned Roles**: Non-owners cannot create or escalate `members/{memberId}` roles (`role` must remain immutable for editors).
-5. **Strict Schema & Bounds**: Every string enforces `.size()` limits verbatim matching `firebase-blueprint.json`; every document ID matches `^[a-zA-Z0-9_\-]+$` (<= 128 chars); `stages` map is bounded to <= 20 entries; `qty` is an integer between `1` and `100000`.
+5. **Strict Schema & Bounds**: Every string enforces `.size()` limits verbatim matching `firebase-blueprint.json`; every document ID matches `^[a-zA-Z0-9_\-]+$` (<= 128 chars); `stages` map is bounded to <= 25 entries; `qty` is an integer between `1` and `100000`.
 6. **Temporal Integrity**: `createdAt == request.time` on creation (immutable thereafter) and `updatedAt == request.time` on both creation and update.
 7. **PII Isolation**: Private user docs under `users/{userId}` are readable/writable only by `isOwner(userId)` (no blanket reads).
 

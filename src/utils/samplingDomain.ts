@@ -165,6 +165,7 @@ export const STAGES_GLL_LF_MS: StageDefinition[] = [
     subShrinkageStageId: 'shrinkage_done',
   },
   { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_plan', label: 'Cutting Plan' },
   { id: 'cutting_status', label: 'Cutting Status' },
   { id: 'sewing_input', label: 'Sewing Input' },
   { id: 'sewing_output', label: 'Sewing Output' },
@@ -345,6 +346,7 @@ export const STAGES_GLL_LF_GD_PD_PRE_REVIEW: StageDefinition[] = [
     subShrinkageStageId: 'shrinkage_done',
   },
   { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_plan', label: 'Cutting Plan' },
   { id: 'cutting_status', label: 'Cutting Complete' },
   { id: 'sewing_input', label: 'Sewing Input' },
   { id: 'sewing_output', label: 'Sewing Complete' },
@@ -371,7 +373,7 @@ export const STAGES_GLL_LF_GD_PD_REJECTED_REWORK: StageDefinition[] = [
   ...STAGES_PROTO_REWORK,
 ];
 
-// Exactly 20 stages (10 pre-review w/ Shrinkage Done nested under Fabric In-House + Fit Review + 6 rework + 3 dispatch)
+// Exactly 21 stages (11 pre-review w/ Shrinkage Done nested under Fabric In-House & Cutting Plan + Fit Review + 6 rework + 3 dispatch)
 export const STAGES_GLL_LF_GD_PD_ALL: StageDefinition[] = [
   ...STAGES_GLL_LF_GD_PD_PRE_REVIEW,
   ...STAGES_PROTO_REWORK,
@@ -388,6 +390,7 @@ export const STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW: StageDefinition[] = [
     subShrinkageStageId: 'shrinkage_done',
   },
   { id: 'shrinkage_done', label: 'Shrinkage Done' },
+  { id: 'cutting_plan', label: 'Cutting Plan' },
   { id: 'cutting_status', label: 'Cutting Complete' },
   { id: 'sewing_input', label: 'Sewing Input' },
   { id: 'sewing_output', label: 'Sewing Complete' },
@@ -1039,6 +1042,7 @@ const STAGE_FILTER_LABELS: Record<string, string> = {
   sample_and_pattern: 'Sample & Pattern',
   fabric_inhouse: 'Fabric In-House',
   shrinkage_done: 'Shrinkage Done',
+  cutting_plan: 'Cutting Plan',
   cutting_status: 'Cutting Complete',
   sewing_input: 'Sewing Input',
   sewing_output: 'Sewing Complete',
@@ -1596,6 +1600,7 @@ export function computeGllSummaryMetrics(items: SampleItem[]): GllMetric[] {
   metrics.push(
     { id: 'fabric_inhouse', label: 'Fabric Inhouse', val: count((i) => checked(i, 'fabric_inhouse')), tone: 'neutral' },
     { id: 'shrinkage_done', label: 'Shrinkage Done', val: count((i) => checked(i, 'shrinkage_done')), tone: 'neutral' },
+    { id: 'cutting_plan', label: 'Cutting Plan', val: count((i) => checked(i, 'cutting_plan')), tone: 'neutral' },
     { id: 'cutting_complete', label: 'Cutting Complete', val: count((i) => checked(i, 'cutting_status')), tone: 'success' },
     { id: 'cutting_pending', label: 'Cutting Pending', val: count((i) => checked(i, 'fabric_inhouse') && !checked(i, 'cutting_status')), tone: 'warning' },
     { id: 'sewing_complete', label: 'Sewing Complete', val: count((i) => checked(i, 'sewing_output')), tone: 'success' },

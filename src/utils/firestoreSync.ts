@@ -92,7 +92,7 @@ export function sanitizeStagesMap(
   const base = buildEmptyStages(brand, category, sampleType);
   if (!stages || typeof stages !== 'object') return base;
   const result: Record<string, StageProgressEntry> = {};
-  const allowedKeys = Object.keys(base).slice(0, 20);
+  const allowedKeys = Object.keys(base).slice(0, 25);
   for (const key of allowedKeys) {
     const entry = stages[key];
     const clean: StageProgressEntry = {

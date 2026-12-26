@@ -191,7 +191,7 @@ export function buildDailyOutlookSummaryReport(params: {
   const todayUpdatedDetails: TodayUpdatedSampleDetail[] = [];
 
   for (const item of items) {
-    const stages = getStagesFor(item.brand, item.category);
+    const stages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
     const updatedStagesToday: string[] = [];
 
     stages.forEach((stage, idx) => {
@@ -285,6 +285,7 @@ export function buildDailyOutlookSummaryReport(params: {
   const keyMetricLabels = new Set([
     'Total PC9',
     'Fabric Inhouse',
+    'Cutting Plan',
     'Cutting Complete',
     'Cutting Pending',
     'Sewing Complete',

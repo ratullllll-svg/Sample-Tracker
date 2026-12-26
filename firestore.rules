@@ -69,7 +69,7 @@ service cloud.firestore {
         && data.merchandiser is string && data.merchandiser.size() <= 80
         && data.awbNumber is string && data.awbNumber.size() <= 80
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000000000
-        && data.stages is map && data.stages.size() <= 20
+        && data.stages is map && data.stages.size() <= 25
         && data.lastUpdatedBy is string && data.lastUpdatedBy.size() >= 1 && data.lastUpdatedBy.size() <= 80
         && data.lastUpdatedAt is string && data.lastUpdatedAt.size() <= 64
         && data.createdAt is timestamp
