@@ -17,12 +17,27 @@
     <meta property="og:description" content="Real-time garment sampling stage tracker for Levi's, Orbico, and Liverpool with Excel requisition auto-sorting, bulk stage updates, SLA push alerts, and live GLL/LF/MS summary dashboard." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
     <script>
       (function () {
         var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
         var saveData = Boolean(conn && conn.saveData);
-        var lowMem = typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 2;
-        if (saveData || lowMem) return;
+        var slowNet = Boolean(conn && /(^|[^a-z])(2g|slow-2g|3g)([^a-z]|$)/i.test(String(conn.effectiveType || '')));
+        var mem = navigator.deviceMemory;
+        var lowMem = typeof mem === 'number' && mem > 0 && mem <= 2;
+        var cores = navigator.hardwareConcurrency;
+        var compact = window.innerWidth > 0 && window.innerWidth < 768;
+        var lowCpu = compact && typeof cores === 'number' && cores > 0 && cores <= 4;
+        var isLite = saveData || slowNet || lowMem || lowCpu;
+        try {
+          if (localStorage.getItem('dekko_sampling_theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+        if (isLite) {
+          document.documentElement.classList.add('lite-mode');
+          return;
+        }
         var l = document.createElement('link');
         l.rel = 'stylesheet';
         l.href =
@@ -34,9 +49,21 @@
         document.head.appendChild(l);
       })();
     </script>
+    <style>
+      html { background: #eef2f6; color: #0f172a; }
+      html.dark { background: #0b111b; color: #f8fafc; }
+      .boot-shell { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; padding: 24px; text-align: center; }
+      .boot-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+      .boot-sub { font-size: 12px; opacity: 0.65; }
+    </style>
   </head>
   <body class="antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-shell">
+        <div class="boot-title">Dekko Isho Group</div>
+        <div class="boot-sub">Loading sampling tracker...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

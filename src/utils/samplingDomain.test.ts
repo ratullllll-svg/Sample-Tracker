@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import type { SampleItem } from '../types/sampling';
 import {
   applyBulkEditToSamples,
+  applyBulkStageUpdateToSamples,
   applyCopyTypeToSampleType,
   buildEmptyStages,
   buildSampleIdentityKey,
   buildSampleItemsFromDrafts,
+  collectBulkStageOptions,
   computeGllDashboardStats,
   computeGllSummaryMetrics,
   createSeedItems,
@@ -836,9 +838,9 @@ test('lightweight mobile budgets & paginateSampleGroups bound initial cards whil
   assert.equal(sanitizeWorkspaceId('team_alpha'), 'dekko_team_alpha');
   assert.equal(sanitizeWorkspaceId('   '), 'dekko_isho_team');
 
-  assert.equal(getInitialVisibleCardLimit(true, 1), 14);
-  assert.equal(getInitialVisibleCardLimit(false, 2), 14);
-  assert.equal(getInitialVisibleCardLimit(true, 4), 16);
+  assert.equal(getInitialVisibleCardLimit(true, 1), 10);
+  assert.equal(getInitialVisibleCardLimit(false, 2), 10);
+  assert.equal(getInitialVisibleCardLimit(true, 4), 12);
   assert.equal(getInitialVisibleCardLimit(false, 8), 28);
 
   assert.equal(shouldDefaultCollapseDashboard(390, 4), true);
@@ -1472,4 +1474,133 @@ test('Cutting Plan appears immediately before Cutting Complete ONLY in Levi’s 
   assert.equal(sanitized.awb.checked, true);
 });
 
+test('applyBulkStageUpdateToSamples sets shared date/time across multiple PC9s cleanly', () => {
+  const seeds = createSeedItems();
+  const devItem: SampleItem = {
+    ...seeds[0],
+    id: 'bulk-dt-1',
+    brand: 'levis',
+    category: 'general',
+    sampleType: 'Development Sample',
+    stages: {
+      ...buildEmptyStages('levis', 'general', 'Development Sample'),
+      fabric_inhouse: { checked: true, date: '2026-12-01T09:00', updatedBy: 'Sadia' },
+      wash_sent: { checked: false, date: '', updatedBy: '' },
+    },
+  };
+  const sealerItem: SampleItem = {
+    ...seeds[0],
+    id: 'bulk-dt-2',
+    brand: 'levis',
+    category: 'general',
+    sampleType: 'Sealer Sample',
+    stages: {
+      ...buildEmptyStages('levis', 'general', 'Sealer Sample'),
+      fabric_inhouse: { checked: false, date: '', updatedBy: '' },
+      wash_sent: { checked: true, date: '2026-12-05T10:15', updatedBy: 'Tanvir' },
+    },
+  };
+  const untouchedItem: SampleItem = {
+    ...seeds[0],
+    id: 'bulk-dt-3',
+    brand: 'levis',
+    category: 'general',
+    sampleType: 'Development Sample',
+    stages: buildEmptyStages('levis', 'general', 'Development Sample'),
+  };
+
+  const targetIds = new Set(['bulk-dt-1', 'bulk-dt-2']);
+
+  // 1. Mark done with shared date & time and overwrite existing
+  const resOverwrite = applyBulkStageUpdateToSamples(
+    [devItem, sealerItem, untouchedItem],
+    targetIds,
+    {
+      stageIds: ['wash_sent', 'wash_completed'],
+      mode: 'mark_done',
+      dateTime: '2026-12-30T14:45',
+      overwriteExistingDate: true,
+      applyRemarks: true,
+      remarks: 'Sent together in batch #4',
+    },
+    'Ratul',
+    '2026-12-30T17:00',
+  );
+  assert.equal(resOverwrite.changedItems.length, 2);
+  assert.equal(resOverwrite.skippedCount, 0);
+  assert.deepEqual(resOverwrite.appliedStageLabels, ['Wash Sent', 'Wash Completed']);
+  assert.equal(resOverwrite.nextItems[0].stages.wash_sent.checked, true);
+  assert.equal(resOverwrite.nextItems[0].stages.wash_sent.date, '2026-12-30T14:45');
+  assert.equal(resOverwrite.nextItems[0].stages.wash_completed.date, '2026-12-30T14:45');
+  assert.equal(resOverwrite.nextItems[0].stages.wash_sent.remarks, 'Sent together in batch #4');
+  assert.equal(resOverwrite.nextItems[1].stages.wash_sent.date, '2026-12-30T14:45');
+  assert.equal(resOverwrite.nextItems[2].stages.wash_sent.checked, false);
+
+  // 2. Mark done WITHOUT overwriting existing date keeps existing date on sealerItem
+  const resPreserve = applyBulkStageUpdateToSamples(
+    [devItem, sealerItem],
+    targetIds,
+    {
+      stageIds: ['wash_sent'],
+      mode: 'mark_done',
+      dateTime: '2026-12-30T16:30',
+      overwriteExistingDate: false,
+    },
+    'Ratul',
+    '2026-12-30T17:00',
+  );
+  assert.equal(resPreserve.nextItems[0].stages.wash_sent.date, '2026-12-30T16:30');
+  assert.equal(resPreserve.nextItems[1].stages.wash_sent.date, '2026-12-05T10:15');
+
+  // 3. Update date/time only skips unchecked sample and updates checked sample
+  const resDateOnly = applyBulkStageUpdateToSamples(
+    [devItem, sealerItem],
+    targetIds,
+    {
+      stageIds: ['wash_sent'],
+      mode: 'update_date_only',
+      dateTime: '2026-12-29T18:00',
+    },
+    'Ratul',
+  );
+  assert.equal(resDateOnly.changedItems.length, 1);
+  assert.equal(resDateOnly.skippedCount, 1);
+  assert.equal(resDateOnly.nextItems[0].stages.wash_sent.checked, false);
+  assert.equal(resDateOnly.nextItems[1].stages.wash_sent.date, '2026-12-29T18:00');
+
+  // 4. Reset unchecks stage and clears date while preserving remarks
+  const resReset = applyBulkStageUpdateToSamples(
+    resOverwrite.nextItems,
+    new Set(['bulk-dt-1']),
+    {
+      stageIds: ['wash_sent'],
+      mode: 'reset',
+    },
+    'Ratul',
+  );
+  assert.equal(resReset.nextItems[0].stages.wash_sent.checked, false);
+  assert.equal(resReset.nextItems[0].stages.wash_sent.date, '');
+  assert.equal(resReset.nextItems[0].stages.wash_sent.updatedBy, '');
+  assert.equal(resReset.nextItems[0].stages.wash_sent.remarks, 'Sent together in batch #4');
+
+  // 5. Skips stage not applicable to sample workflow (e.g., awb on General Development Sample)
+  const resWorkflowScoped = applyBulkStageUpdateToSamples(
+    [devItem, sealerItem],
+    targetIds,
+    {
+      stageIds: ['awb'],
+      mode: 'mark_done',
+      dateTime: '2026-12-30T15:00',
+    },
+    'Ratul',
+  );
+  assert.equal(resWorkflowScoped.changedItems.length, 0);
+  assert.equal(resWorkflowScoped.skippedCount, 2);
+
+  // 6. collectBulkStageOptions merges stage options cleanly without duplicates
+  const fallback = getStagesFor('levis', 'general');
+  const mergedOpts = collectBulkStageOptions([devItem, sealerItem], fallback);
+  const fitFinishCount = mergedOpts.filter((s) => s.id === 'fit_finish_review').length;
+  assert.equal(fitFinishCount, 1);
+});
 

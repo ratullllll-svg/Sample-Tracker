@@ -5,6 +5,7 @@ import test from 'node:test';
 import * as pdfjsLegacy from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   extractDhlAwbFromText,
+  extractMultipleDhlAwbsFromPages,
   formatDhlAwbDisplay,
 } from './dhlAwbExtractor';
 
@@ -95,4 +96,24 @@ test('extracts exact AWB 6099403181 and shipment date from the real attached DHL
   assert.equal(extracted.formattedAwb, '60 9940 3181');
   assert.equal(extracted.shipmentDate, '2026-12-09');
   assert.equal(formatDhlAwbDisplay('6099403181'), '60 9940 3181');
+});
+
+test('extractMultipleDhlAwbsFromPages splits multi-AWB batch pages and merges pages sharing one AWB', () => {
+  const pages = [
+    'WAYBILL 60 9940 3181\nContents: Sample PC9 00501-3420',
+    'Proforma Invoice\nAWB No: 6099403181\nShipment Date: 2026-12-09',
+    'WAYBILL 77 1122 3344\nContents: Sample PC9 18881-0115\nShipment Date: 2026-12-10',
+  ];
+
+  const results = extractMultipleDhlAwbsFromPages(pages);
+  assert.equal(results.length, 2);
+
+  assert.equal(results[0].awbNumber, '6099403181');
+  assert.deepEqual(results[0].pageNumbers, [1, 2]);
+  assert.equal(results[0].shipmentDate, '2026-12-09');
+  assert.ok(results[0].searchContextText.includes('00501-3420'));
+
+  assert.equal(results[1].awbNumber, '7711223344');
+  assert.deepEqual(results[1].pageNumbers, [3]);
+  assert.equal(results[1].shipmentDate, '2026-12-10');
 });

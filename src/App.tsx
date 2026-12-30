@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FileUp,
   Mail,
   Plus,
   Search,
@@ -31,6 +32,7 @@ import type {
 } from './types/sampling';
 import {
   applyBulkEditToSamples,
+  applyBulkStageUpdateToSamples,
   BRANDS,
   buildEmptyStages,
   buildSampleItemsFromDrafts,
@@ -38,6 +40,7 @@ import {
   DEFAULT_WORKSPACE_ID,
   extractFaCode,
   filterSamples,
+  formatShortDate,
   getInitialVisibleCardLimit,
   getSampleTypeFilterOptions,
   getSeasonFilterOptions,
@@ -62,25 +65,39 @@ import {
   STAGES_GLL_LF_MS_CLUSTER_NO_REVIEW,
   STAGES_PROTO_ALL,
   type BulkEditSamplePatch,
+  type BulkStageUpdatePatch,
   type ReviewDraftItem,
 } from './utils/samplingDomain';
+import {
+  applyBatchDhlAssignments,
+  type BatchDhlAssignmentInput,
+} from './utils/dhlBatchMatcher';
 import {
   isOutlookSummaryCategory,
   type OutlookLaunchMode,
 } from './utils/outlookSummary';
-import {
-  downloadRequisitionTemplate,
-  exportCategoryToExcel,
-  parseExcelWorkbookForReview,
-  type ParsedWorkbookForReview,
-} from './utils/excelService';
+import type { ParsedWorkbookForReview } from './utils/excelService';
 import { TopBar } from './components/TopBar';
 import { RecentActivitySection } from './components/RecentActivitySection';
+import { QuickFilterBar } from './components/QuickFilterBar';
 import { SampleCard } from './components/SampleCard';
 import { SampleGroupSection } from './components/SampleGroupSection';
 import { NameGateModal } from './components/NameGateModal';
 import type { NewSamplePayload } from './components/AddSampleModal';
 import { BulkActionBar } from './components/BulkActionBar';
+import {
+  applyQuickFilter,
+  getQuickFilterLabel,
+  getQuickFilterOptions,
+  type QuickFilterId,
+} from './utils/quickFilters';
+import {
+  isValidSortOption,
+  SAMPLE_SORT_OPTIONS,
+  sortSampleGroups,
+  sortSampleItems,
+  type SampleSortOption,
+} from './utils/sampleSorting';
 import {
   computeAllSlaAlerts,
   indexAlertsBySampleId,
@@ -103,6 +120,14 @@ function loadFirestoreSync() {
     firestoreSyncPromise = import('./utils/firestoreSync');
   }
   return firestoreSyncPromise;
+}
+
+let excelServicePromise: Promise<typeof import('./utils/excelService')> | null = null;
+function loadExcelService() {
+  if (!excelServicePromise) {
+    excelServicePromise = import('./utils/excelService');
+  }
+  return excelServicePromise;
 }
 
 const GeneralSamplingDashboard = lazy(() =>
@@ -155,6 +180,11 @@ const OutlookSummaryModal = lazy(() =>
     default: m.OutlookSummaryModal,
   })),
 );
+const BatchDhlUploadModal = lazy(() =>
+  import('./components/BatchDhlUploadModal').then((m) => ({
+    default: m.BatchDhlUploadModal,
+  })),
+);
 
 const EMPTY_ALERTS: SlaAlert[] = [];
 
@@ -163,12 +193,31 @@ const USER_KEY = 'dekko_sampling_user';
 const WORKSPACE_KEY = 'dekko_sampling_workspace_id';
 const THEME_KEY = 'dekko_sampling_theme';
 const ORGANIZE_MODE_KEY = 'dekko_organize_mode_v1';
+const SORT_MODE_KEY = 'dekko_sort_mode_v1';
 const FILTER_PANEL_COLLAPSED_KEY = 'dekko_filter_panel_collapsed_v1';
 const ACTIVITY_HISTORY_KEY = 'dekko_activity_history_v1';
 const CHANNEL_NAME = 'dekko_sampling_sync';
 const SHARED_OWNER_ID = 'dekko_team';
 const MAX_LOCAL_ACTIVITY_LOGS = 120;
-const CARD_PAGE_INCREMENT = 24;
+function isLiteOrCompactDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & {
+    deviceMemory?: number;
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  const saveData = Boolean(nav.connection?.saveData);
+  const slowNet =
+    nav.connection?.effectiveType === 'slow-2g' ||
+    nav.connection?.effectiveType === '2g' ||
+    nav.connection?.effectiveType === '3g';
+  const lowMem =
+    typeof nav.deviceMemory === 'number' && nav.deviceMemory > 0 && nav.deviceMemory <= 2;
+  return window.innerWidth < 640 || lowMem || saveData || slowNet;
+}
+
+function getCardPageIncrement(): number {
+  return isLiteOrCompactDevice() ? 12 : 24;
+}
 
 function getInitialCardBudget(): number {
   if (typeof window === 'undefined') return 28;
@@ -197,12 +246,27 @@ function loadInitialOrganizeMode(): OrganizeMode {
   return 'date';
 }
 
+function loadInitialSortOption(): SampleSortOption {
+  try {
+    const saved = localStorage.getItem(SORT_MODE_KEY);
+    if (isValidSortOption(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'default';
+}
+
 function loadInitialFilterPanelCollapsed(): boolean {
   try {
-    return localStorage.getItem(FILTER_PANEL_COLLAPSED_KEY) === 'true';
+    const saved = localStorage.getItem(FILTER_PANEL_COLLAPSED_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
   } catch {
-    return false;
+    // Ignore storage errors
   }
+  return isLiteOrCompactDevice();
 }
 
 function loadInitialTheme(): ThemeMode {
@@ -320,6 +384,10 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sampleTypeFilter, setSampleTypeFilter] = useState<string>('all');
   const [seasonFilter, setSeasonFilter] = useState<string>('all');
+  const [quickFilter, setQuickFilter] = useState<QuickFilterId>('all');
+  const [sortOption, setSortOption] = useState<SampleSortOption>(() =>
+    loadInitialSortOption(),
+  );
   const [organizeMode, setOrganizeMode] = useState<OrganizeMode>(() =>
     loadInitialOrganizeMode(),
   );
@@ -339,7 +407,9 @@ export default function App() {
   const [deleteTarget, setDeleteTarget] = useState<SampleItem | null>(null);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
   const [bulkEditModalOpen, setBulkEditModalOpen] = useState(false);
+  const [bulkEditInitialTab, setBulkEditInitialTab] = useState<'details' | 'stage_dates'>('details');
   const [outlookSummaryModalOpen, setOutlookSummaryModalOpen] = useState(false);
+  const [batchDhlModalOpen, setBatchDhlModalOpen] = useState(false);
   const [pushPermission, setPushPermission] = useState<NotificationPermissionState>(() =>
     getNotificationPermission(),
   );
@@ -376,17 +446,46 @@ export default function App() {
     [],
   );
 
+  const persistTimerRef = useRef<number | null>(null);
+  const pendingPersistRef = useRef<PersistedState | null>(null);
+
+  const flushLocalPersist = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    const payload = pendingPersistRef.current;
+    if (!payload) return;
+    pendingPersistRef.current = null;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushLocalPersist();
+      }
+    };
+    window.addEventListener('pagehide', flushLocalPersist);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushLocalPersist);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushLocalPersist();
+    };
+  }, [flushLocalPersist]);
+
   const persistLocal = useCallback(
     (nextItems: SampleItem[], nextActivity: RecentActivity | null) => {
       const payload: PersistedState = {
         items: nextItems,
         recentActivity: nextActivity,
       };
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      } catch {
-        // Ignore quota errors
-      }
+      pendingPersistRef.current = payload;
       if (channelRef.current) {
         try {
           channelRef.current.postMessage({ type: 'sync', payload });
@@ -394,8 +493,11 @@ export default function App() {
           // Ignore closed channel
         }
       }
+      if (persistTimerRef.current === null) {
+        persistTimerRef.current = window.setTimeout(flushLocalPersist, 250);
+      }
     },
-    [],
+    [flushLocalPersist],
   );
 
   const commitState = useCallback(
@@ -642,6 +744,15 @@ export default function App() {
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of items) {
+      if (item.brand !== activeBrand) continue;
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    }
+    return counts;
+  }, [items, activeBrand]);
+
   const sampleTypeOptions = useMemo(
     () => getSampleTypeFilterOptions(items, activeBrand, activeCategoryConfig.id),
     [items, activeBrand, activeCategoryConfig.id],
@@ -683,6 +794,7 @@ export default function App() {
     sampleTypeFilter !== 'all' ||
     seasonFilter !== 'all' ||
     effectiveStatusFilter !== 'all' ||
+    quickFilter !== 'all' ||
     searchQuery.trim().length > 0;
 
   const activeDashboardFilterLabel = useMemo(() => {
@@ -703,6 +815,10 @@ export default function App() {
         parts.push(statusLabel);
       }
     }
+    const quickLabel = getQuickFilterLabel(quickFilter);
+    if (quickLabel) {
+      parts.push(quickLabel);
+    }
     if (deferredSearchQuery.trim()) {
       parts.push(`"${deferredSearchQuery.trim()}"`);
     }
@@ -713,12 +829,13 @@ export default function App() {
     seasonFilter,
     activeSeasonOption,
     effectiveStatusFilter,
+    quickFilter,
     activeBrand,
     activeCategoryConfig.id,
     deferredSearchQuery,
   ]);
 
-  const visibleItems = useMemo(
+  const baseFilteredItems = useMemo(
     () =>
       filterSamples(
         items,
@@ -740,9 +857,28 @@ export default function App() {
     ],
   );
 
+  const quickFilterOptions = useMemo(
+    () => getQuickFilterOptions(baseFilteredItems, clockTick),
+    [baseFilteredItems, clockTick],
+  );
+
+  const visibleItems = useMemo(
+    () =>
+      sortSampleItems(
+        applyQuickFilter(baseFilteredItems, quickFilter, clockTick),
+        sortOption,
+      ),
+    [baseFilteredItems, quickFilter, clockTick, sortOption],
+  );
+
   const groupedSamples = useMemo(
-    () => groupAndOrganizeSamples(visibleItems, organizeMode, clockTick),
-    [visibleItems, organizeMode, clockTick],
+    () =>
+      sortSampleGroups(
+        groupAndOrganizeSamples(visibleItems, organizeMode, clockTick),
+        sortOption,
+        organizeMode,
+      ),
+    [visibleItems, organizeMode, clockTick, sortOption],
   );
 
   const paginatedGroupResult = useMemo(
@@ -754,6 +890,35 @@ export default function App() {
     () => visibleItems.slice(0, visibleCardLimit),
     [visibleItems, visibleCardLimit],
   );
+
+  const viewTransitionKey = useMemo(
+    () =>
+      [
+        activeBrand,
+        activeCategoryConfig.id,
+        effectiveStatusFilter,
+        sampleTypeFilter,
+        seasonFilter,
+        quickFilter,
+        sortOption,
+        organizeMode,
+        deferredSearchQuery.trim().toLowerCase(),
+      ].join('|'),
+    [
+      activeBrand,
+      activeCategoryConfig.id,
+      effectiveStatusFilter,
+      sampleTypeFilter,
+      seasonFilter,
+      quickFilter,
+      sortOption,
+      organizeMode,
+      deferredSearchQuery,
+    ],
+  );
+
+  const getStaggerClass = (index: number) =>
+    `stagger-${Math.min(Math.max(0, Math.floor(index)), 10)}`;
 
   const renderedCardCount =
     organizeMode === 'custom'
@@ -776,7 +941,7 @@ export default function App() {
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleCardLimit((prev) => prev + CARD_PAGE_INCREMENT);
+          setVisibleCardLimit((prev) => prev + getCardPageIncrement());
         }
       },
       { rootMargin: '320px 0px' },
@@ -877,6 +1042,7 @@ export default function App() {
     setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
+    setQuickFilter('all');
     setVisibleCardLimit(Math.max(itemsRef.current.length, 500));
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -1028,6 +1194,16 @@ export default function App() {
     }
   };
 
+  const handleChangeSortOption = (nextSort: SampleSortOption) => {
+    setSortOption(nextSort);
+    setVisibleCardLimit(getInitialCardBudget());
+    try {
+      localStorage.setItem(SORT_MODE_KEY, nextSort);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const handleToggleGroupCollapse = (groupKey: string) => {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
@@ -1057,6 +1233,7 @@ export default function App() {
     setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
+    setQuickFilter('all');
     setSelectedIds(new Set());
     setOutlookSummaryModalOpen(false);
     setVisibleCardLimit(getInitialCardBudget());
@@ -1067,6 +1244,7 @@ export default function App() {
     setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
+    setQuickFilter('all');
     setSelectedIds(new Set());
     setOutlookSummaryModalOpen(false);
     setVisibleCardLimit(getInitialCardBudget());
@@ -1474,7 +1652,57 @@ export default function App() {
     }
   };
 
-  const handleBulkApplyStage = (stageId: string) => {
+  const handleApplyBatchDhlAssignments = (
+    assignments: BatchDhlAssignmentInput[],
+    fileCount: number,
+  ) => {
+    const actor = currentUser || 'Team';
+    const timestamp = nowLocalInput();
+    let changedItems: SampleItem[] = [];
+    let assignedSampleCount = 0;
+    let appliedAwbCount = 0;
+
+    const { nextActivity, nextLog } = commitState(
+      (prev) => {
+        const res = applyBatchDhlAssignments(prev, assignments, actor, timestamp);
+        changedItems = res.changedItems;
+        assignedSampleCount = res.assignedSampleCount;
+        appliedAwbCount = res.appliedAwbCount;
+        return res.nextItems;
+      },
+      `${actor} batch-assigned ${assignments.length} DHL AWB${assignments.length === 1 ? '' : 's'} from ${fileCount} PDF${fileCount === 1 ? '' : 's'}`,
+      {
+        actionType: 'dhl_pdf',
+        brand: activeBrand,
+        category: activeCategoryConfig.id,
+        pc9: '',
+      },
+    );
+
+    if (changedItems.length === 0) {
+      showToast('Select at least one AWB-eligible sample to apply.', 'info');
+      return;
+    }
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      await fsSync.bulkUpdateSamplesAwbInCloud(workspaceId, changedItems);
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    setBatchDhlModalOpen(false);
+    showToast(
+      `Applied ${appliedAwbCount} DHL AWB${appliedAwbCount === 1 ? '' : 's'} across ${assignedSampleCount} sample${assignedSampleCount === 1 ? '' : 's'}`,
+      'success',
+    );
+  };
+
+  const handleBulkApplyStage = (stageId: string, customDateTime?: string) => {
     const idsToUpdate = visibleItems
       .filter((i) => selectedIds.has(i.id))
       .map((i) => i.id);
@@ -1488,34 +1716,34 @@ export default function App() {
       activeStages.find((s) => s.id === stageId)?.label || stageId;
     const timestamp = nowLocalInput();
     const actor = currentUser || 'Team';
+    const trimmedCustom = String(customDateTime ?? '').trim();
 
-    const changedItems: SampleItem[] = [];
-    const { nextActivity, nextLog } = commitState(
-      (prev) =>
-        prev.map((item) => {
-          if (!idSet.has(item.id)) return item;
-          const prevStage = item.stages[stageId];
-          const updated: SampleItem = {
-            ...item,
-            lastUpdatedBy: actor,
-            lastUpdatedAt: timestamp,
-            stages: {
-              ...item.stages,
-              [stageId]: {
-                ...(prevStage?.outcome ? { outcome: prevStage.outcome } : {}),
-                ...(prevStage?.remarks ? { remarks: prevStage.remarks } : {}),
-                checked: true,
-                date: prevStage?.date || timestamp,
-                updatedBy: actor,
-              },
-            },
-          };
-          changedItems.push(updated);
-          return updated;
-        }),
-      `${actor} bulk-completed "${stageLabel}" on ${idsToUpdate.length} samples`,
+    const previewRes = applyBulkStageUpdateToSamples(
+      itemsRef.current,
+      idSet,
       {
-        actionType: 'bulk_stage',
+        stageIds: [stageId],
+        mode: 'mark_done',
+        dateTime: trimmedCustom || undefined,
+        overwriteExistingDate: Boolean(trimmedCustom),
+      },
+      actor,
+      timestamp,
+    );
+
+    if (previewRes.changedItems.length === 0) {
+      showToast(`"${stageLabel}" does not apply to the selected sample(s).`, 'info');
+      return;
+    }
+
+    const { changedItems, skippedCount } = previewRes;
+    const { nextActivity, nextLog } = commitState(
+      () => previewRes.nextItems,
+      trimmedCustom
+        ? `${actor} set "${stageLabel}" (${formatShortDate(trimmedCustom)}) on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`
+        : `${actor} bulk-completed "${stageLabel}" on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`,
+      {
+        actionType: trimmedCustom ? 'stage_date' : 'bulk_stage',
         brand: activeBrand,
         category: activeCategoryConfig.id,
         pc9: changedItems[0]?.pc9 ?? '',
@@ -1534,14 +1762,97 @@ export default function App() {
     });
 
     setSelectedIds(new Set());
-    showToast(`Marked "${stageLabel}" done on ${idsToUpdate.length} samples`, 'success');
+    const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
+    showToast(
+      trimmedCustom
+        ? `Set "${stageLabel}" to ${formatShortDate(trimmedCustom)} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}${skipNote}`
+        : `Marked "${stageLabel}" done on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}${skipNote}`,
+      'success',
+    );
   };
 
-  const handleOpenBulkEdit = () => {
+  const handleBulkStageUpdateApply = (patch: BulkStageUpdatePatch, keepOpen: boolean) => {
+    const targetIds = new Set(visibleSelectedItems.map((i) => i.id));
+    if (targetIds.size === 0) {
+      setBulkEditModalOpen(false);
+      return;
+    }
+
+    const actor = currentUser || 'Team';
+    const timestamp = nowLocalInput();
+    const previewRes = applyBulkStageUpdateToSamples(
+      itemsRef.current,
+      targetIds,
+      patch,
+      actor,
+      timestamp,
+    );
+
+    if (previewRes.changedItems.length === 0) {
+      showToast(
+        patch.mode === 'update_date_only'
+          ? 'No selected samples have those stages completed yet.'
+          : 'No matching stages found on the selected samples.',
+        'info',
+      );
+      return;
+    }
+
+    const { changedItems, skippedCount, appliedStageLabels } = previewRes;
+    const stageSummaryLabel =
+      appliedStageLabels.length === 1 ? `"${appliedStageLabels[0]}"` : `${appliedStageLabels.length} stages`;
+    const dateSuffix = patch.dateTime ? ` (${formatShortDate(patch.dateTime)})` : '';
+    const activityText =
+      patch.mode === 'reset'
+        ? `${actor} reset ${stageSummaryLabel} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`
+        : patch.mode === 'update_date_only'
+          ? `${actor} updated date/time${dateSuffix} on ${stageSummaryLabel} across ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`
+          : `${actor} bulk-updated ${stageSummaryLabel}${dateSuffix} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}`;
+
+    const { nextActivity, nextLog } = commitState(
+      () => previewRes.nextItems,
+      activityText,
+      {
+        actionType: patch.mode === 'update_date_only' ? 'stage_date' : 'bulk_stage',
+        brand: activeBrand,
+        category: activeCategoryConfig.id,
+        pc9: changedItems[0]?.pc9 ?? '',
+      },
+    );
+
+    runCloudWrite(async () => {
+      const fsSync = await loadFirestoreSync();
+      await fsSync.bulkUpdateSamplesProgressInCloud(workspaceId, changedItems);
+      if (nextActivity) {
+        await fsSync.updateWorkspaceActivityInCloud(workspaceId, nextActivity);
+      }
+      if (nextLog) {
+        await fsSync.recordActivityLogInCloud(workspaceId, nextLog);
+      }
+    });
+
+    if (!keepOpen) {
+      setBulkEditModalOpen(false);
+    }
+
+    const labelsText =
+      appliedStageLabels.length <= 2
+        ? appliedStageLabels.join(' & ')
+        : `${appliedStageLabels.length} stages`;
+    const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : '';
+    const msg =
+      patch.mode === 'reset'
+        ? `Reset ${labelsText} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}${skipNote}`
+        : `Updated ${labelsText}${dateSuffix} on ${changedItems.length} sample${changedItems.length === 1 ? '' : 's'}${skipNote}`;
+    showToast(msg, 'success');
+  };
+
+  const handleOpenBulkEdit = (initialTab: 'details' | 'stage_dates' = 'details') => {
     if (visibleSelectedItems.length === 0) {
       showToast('Select at least one sample first to bulk edit.', 'info');
       return;
     }
+    setBulkEditInitialTab(initialTab);
     setBulkEditModalOpen(true);
   };
 
@@ -1800,6 +2111,7 @@ export default function App() {
   const handleExcelFile = async (file: File) => {
     try {
       const actor = currentUser || 'Team';
+      const { parseExcelWorkbookForReview } = await loadExcelService();
       const parsed = await parseExcelWorkbookForReview(file, items, actor);
       setPendingImportReview(parsed);
     } catch (err) {
@@ -1878,11 +2190,13 @@ export default function App() {
         sampleTypeFilter !== 'all' ? activeSampleTypeOption?.label : '',
         seasonFilter !== 'all' ? activeSeasonOption?.label : '',
         activeStatusLabel,
+        getQuickFilterLabel(quickFilter) || '',
         searchQuery.trim() ? 'search' : '',
       ]
         .filter(Boolean)
         .join(' ');
 
+      const { exportCategoryToExcel } = await loadExcelService();
       const exportedCount = await exportCategoryToExcel(
         items,
         activeBrand,
@@ -1918,6 +2232,7 @@ export default function App() {
 
   const handleDownloadTemplate = async () => {
     try {
+      const { downloadRequisitionTemplate } = await loadExcelService();
       await downloadRequisitionTemplate();
       showToast('Downloaded sample requisition template', 'success');
     } catch (err) {
@@ -2043,6 +2358,7 @@ export default function App() {
     setStatusFilter('all');
     setSampleTypeFilter('all');
     setSeasonFilter('all');
+    setQuickFilter('all');
     setVisibleCardLimit(Math.max(itemsRef.current.length, 500));
     setCollapsedGroups((prev) => {
       if (!prev.has(groupKey)) return prev;
@@ -2154,9 +2470,7 @@ export default function App() {
           >
             {brandConfig.categories.map((cat) => {
               const isActive = activeCategoryConfig.id === cat.id;
-              const catCount = items.filter(
-                (i) => i.brand === activeBrand && i.category === cat.id,
-              ).length;
+              const catCount = categoryCounts[cat.id] || 0;
               return (
                 <button
                   key={cat.id}
@@ -2268,6 +2582,7 @@ export default function App() {
                     setStatusFilter('all');
                     setSampleTypeFilter('all');
                     setSeasonFilter('all');
+                    setQuickFilter('all');
                   }}
                   className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer whitespace-nowrap"
                 >
@@ -2340,6 +2655,24 @@ export default function App() {
                     <option value="sample_type">Group by Sample Type</option>
                     <option value="merchandiser">Group by Merchandiser</option>
                     <option value="custom">Custom Order (Drag)</option>
+                  </select>
+
+                  <label htmlFor="sort-mode" className="sr-only">
+                    Sort samples by
+                  </label>
+                  <select
+                    id="sort-mode"
+                    data-testid="sort-mode-select"
+                    value={sortOption}
+                    onChange={(e) => handleChangeSortOption(e.target.value as SampleSortOption)}
+                    aria-label="Sort samples by"
+                    className="min-w-0 min-h-[40px] sm:min-h-0 rounded-full border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-slate-900/60 px-3 sm:px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    {SAMPLE_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        Sort: {opt.label}
+                      </option>
+                    ))}
                   </select>
 
                   <label htmlFor="status-filter" className="sr-only">
@@ -2435,6 +2768,17 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBatchDhlModalOpen(true)}
+                  data-testid="batch-dhl-pdf-btn"
+                  title="Upload multiple DHL PDFs at once and match AWBs to samples"
+                  className="liquid-btn col-span-2 sm:col-span-1 min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/85 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/25 whitespace-nowrap cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Batch DHL PDF</span>
+                </button>
+
                 {showOutlookSummaryOption && (
                   <button
                     type="button"
@@ -2488,6 +2832,15 @@ export default function App() {
         </section>
 
         <section aria-label="Sample tracking list" className="space-y-3">
+          <QuickFilterBar
+            options={quickFilterOptions}
+            activeFilter={quickFilter}
+            onSelectFilter={(nextFilter) => {
+              setQuickFilter(nextFilter);
+              setVisibleCardLimit(getInitialCardBudget());
+            }}
+          />
+
           <input
             ref={sharedPdfInputRef}
             type="file"
@@ -2524,6 +2877,7 @@ export default function App() {
                       setStatusFilter('all');
                       setSampleTypeFilter('all');
                       setSeasonFilter('all');
+                      setQuickFilter('all');
                       setVisibleCardLimit(getInitialCardBudget());
                     }}
                     className="liquid-btn px-4 py-2 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/75 dark:bg-white/10 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer"
@@ -2553,78 +2907,110 @@ export default function App() {
               </div>
             </div>
           ) : organizeMode === 'custom' ? (
-            paginatedCustomItems.map((item) => (
-              <SampleCard
-                key={item.id}
-                item={item}
-                alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
-                isSelected={selectedIds.has(item.id)}
-                isExpanded={expandedIds.has(item.id)}
-                isDragTarget={dragOverId === item.id && draggedId !== item.id}
-                onToggleSelect={handleToggleSelect}
-                onToggleExpand={handleToggleExpand}
-                onToggleStage={stableToggleStage}
-                onUpdateStageDate={stableUpdateStageDate}
-                onSetReviewOutcome={stableSetReviewOutcome}
-                onSaveStageRemarks={stableSaveStageRemarks}
-                onSaveAwb={stableSaveAwb}
-                onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
-                isPdfExtracting={pdfExtractingItemId === item.id}
-                onEditItem={handleEditCardItem}
-                onDeleteItem={handleRequestDeleteItem}
-                onDragStart={handleDragStartCard}
-                onDragOverItem={handleDragOverCard}
-                onDropOnItem={stableDropOnItem}
-                onDragEnd={handleDragEndCard}
-              />
-            ))
+            <div
+              key={viewTransitionKey}
+              data-testid="sample-list-animated"
+              data-transition-key={viewTransitionKey}
+              className="space-y-3"
+            >
+              {paginatedCustomItems.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className={`sample-card-enter ${getStaggerClass(idx)}`}
+                >
+                  <SampleCard
+                    item={item}
+                    alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
+                    isSelected={selectedIds.has(item.id)}
+                    isExpanded={expandedIds.has(item.id)}
+                    isDragTarget={dragOverId === item.id && draggedId !== item.id}
+                    onToggleSelect={handleToggleSelect}
+                    onToggleExpand={handleToggleExpand}
+                    onToggleStage={stableToggleStage}
+                    onUpdateStageDate={stableUpdateStageDate}
+                    onSetReviewOutcome={stableSetReviewOutcome}
+                    onSaveStageRemarks={stableSaveStageRemarks}
+                    onSaveAwb={stableSaveAwb}
+                    onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
+                    isPdfExtracting={pdfExtractingItemId === item.id}
+                    onEditItem={handleEditCardItem}
+                    onDeleteItem={handleRequestDeleteItem}
+                    onDragStart={handleDragStartCard}
+                    onDragOverItem={handleDragOverCard}
+                    onDropOnItem={stableDropOnItem}
+                    onDragEnd={handleDragEndCard}
+                  />
+                </div>
+              ))}
+            </div>
           ) : (
-            <div className="space-y-4">
-              {paginatedGroupResult.groups.map((group) => {
-                const selectedInGroup = group.items.filter((i) => selectedIds.has(i.id)).length;
-                const allInGroupSelected =
-                  group.items.length > 0 && selectedInGroup === group.items.length;
-                const someInGroupSelected = selectedInGroup > 0;
+            <div
+              key={viewTransitionKey}
+              data-testid="sample-list-animated"
+              data-transition-key={viewTransitionKey}
+              className="space-y-4"
+            >
+              {(() => {
+                let runningCardIndex = 0;
+                return paginatedGroupResult.groups.map((group, groupIdx) => {
+                  const selectedInGroup = group.items.filter((i) => selectedIds.has(i.id)).length;
+                  const allInGroupSelected =
+                    group.items.length > 0 && selectedInGroup === group.items.length;
+                  const someInGroupSelected = selectedInGroup > 0;
+                  const isGroupCollapsed = collapsedGroups.has(group.key);
+                  const groupStartIdx = runningCardIndex;
+                  if (!isGroupCollapsed) {
+                    runningCardIndex += group.items.length;
+                  }
 
-                return (
-                  <SampleGroupSection
-                    key={group.key}
-                    group={group}
-                    mode={organizeMode}
-                    isCollapsed={collapsedGroups.has(group.key)}
-                    allSelected={allInGroupSelected}
-                    someSelected={someInGroupSelected}
-                    onToggleCollapse={() => handleToggleGroupCollapse(group.key)}
-                    onToggleSelectGroup={() => handleToggleSelectGroup(group.items)}
-                  >
-                    {group.items.map((item) => (
-                      <SampleCard
-                        key={item.id}
-                        item={item}
-                        alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
-                        isSelected={selectedIds.has(item.id)}
-                        isExpanded={expandedIds.has(item.id)}
-                        isDragTarget={dragOverId === item.id && draggedId !== item.id}
-                        onToggleSelect={handleToggleSelect}
-                        onToggleExpand={handleToggleExpand}
-                        onToggleStage={stableToggleStage}
-                        onUpdateStageDate={stableUpdateStageDate}
-                        onSetReviewOutcome={stableSetReviewOutcome}
-                        onSaveStageRemarks={stableSaveStageRemarks}
-                        onSaveAwb={stableSaveAwb}
-                        onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
-                        isPdfExtracting={pdfExtractingItemId === item.id}
-                        onEditItem={handleEditCardItem}
-                        onDeleteItem={handleRequestDeleteItem}
-                        onDragStart={handleDragStartCard}
-                        onDragOverItem={handleDragOverCard}
-                        onDropOnItem={stableDropOnItem}
-                        onDragEnd={handleDragEndCard}
-                      />
-                    ))}
-                  </SampleGroupSection>
-                );
-              })}
+                  return (
+                    <div
+                      key={group.key}
+                      className={`sample-group-enter ${getStaggerClass(Math.min(groupIdx, 6))}`}
+                    >
+                      <SampleGroupSection
+                        group={group}
+                        mode={organizeMode}
+                        isCollapsed={isGroupCollapsed}
+                        allSelected={allInGroupSelected}
+                        someSelected={someInGroupSelected}
+                        onToggleCollapse={() => handleToggleGroupCollapse(group.key)}
+                        onToggleSelectGroup={() => handleToggleSelectGroup(group.items)}
+                      >
+                        {group.items.map((item, itemIdx) => (
+                          <div
+                            key={item.id}
+                            className={`sample-card-enter ${getStaggerClass(groupStartIdx + itemIdx)}`}
+                          >
+                            <SampleCard
+                              item={item}
+                              alerts={alertsBySampleId.get(item.id) ?? EMPTY_ALERTS}
+                              isSelected={selectedIds.has(item.id)}
+                              isExpanded={expandedIds.has(item.id)}
+                              isDragTarget={dragOverId === item.id && draggedId !== item.id}
+                              onToggleSelect={handleToggleSelect}
+                              onToggleExpand={handleToggleExpand}
+                              onToggleStage={stableToggleStage}
+                              onUpdateStageDate={stableUpdateStageDate}
+                              onSetReviewOutcome={stableSetReviewOutcome}
+                              onSaveStageRemarks={stableSaveStageRemarks}
+                              onSaveAwb={stableSaveAwb}
+                              onRequestUploadDhlPdf={handleRequestUploadDhlPdf}
+                              isPdfExtracting={pdfExtractingItemId === item.id}
+                              onEditItem={handleEditCardItem}
+                              onDeleteItem={handleRequestDeleteItem}
+                              onDragStart={handleDragStartCard}
+                              onDragOverItem={handleDragOverCard}
+                              onDropOnItem={stableDropOnItem}
+                              onDragEnd={handleDragEndCard}
+                            />
+                          </div>
+                        ))}
+                      </SampleGroupSection>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           )}
 
@@ -2642,11 +3028,11 @@ export default function App() {
                   type="button"
                   data-testid="load-more-samples-btn"
                   onClick={() =>
-                    setVisibleCardLimit((prev) => prev + CARD_PAGE_INCREMENT)
+                    setVisibleCardLimit((prev) => prev + getCardPageIncrement())
                   }
                   className="liquid-btn px-3.5 py-1.5 rounded-full text-xs font-semibold border border-slate-900/10 dark:border-white/15 bg-white/80 dark:bg-white/10 text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-white/15 cursor-pointer"
                 >
-                  Load {Math.min(CARD_PAGE_INCREMENT, visibleItems.length - renderedCardCount)} More
+                  Load {Math.min(getCardPageIncrement(), visibleItems.length - renderedCardCount)} More
                 </button>
                 <button
                   type="button"
@@ -2674,9 +3060,25 @@ export default function App() {
         <Suspense fallback={null}>
           <BulkEditModal
             isOpen={bulkEditModalOpen}
+            initialTab={bulkEditInitialTab}
+            stages={activeStages}
             selectedItems={visibleSelectedItems}
             onClose={() => setBulkEditModalOpen(false)}
             onApply={handleBulkEditApply}
+            onApplyStageUpdate={handleBulkStageUpdateApply}
+          />
+        </Suspense>
+      )}
+
+      {batchDhlModalOpen && (
+        <Suspense fallback={null}>
+          <BatchDhlUploadModal
+            isOpen={batchDhlModalOpen}
+            items={items}
+            activeBrand={activeBrand}
+            activeCategory={activeCategoryConfig.id}
+            onClose={() => setBatchDhlModalOpen(false)}
+            onApplyAssignments={handleApplyBatchDhlAssignments}
           />
         </Suspense>
       )}

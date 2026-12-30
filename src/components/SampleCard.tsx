@@ -53,6 +53,11 @@ interface SampleCardProps {
   onDragEnd: () => void;
 }
 
+const SUPPORTS_POINTER_DRAG =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
 export const SampleCard = memo(function SampleCard({
   item,
   alerts = [],
@@ -144,21 +149,33 @@ export const SampleCard = memo(function SampleCard({
   return (
     <article
       id={`sample-card-${item.id}`}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', item.id);
-        onDragStart(item.id);
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        onDragOverItem(item.id);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDropOnItem(item.id);
-      }}
-      onDragEnd={onDragEnd}
+      draggable={SUPPORTS_POINTER_DRAG}
+      onDragStart={
+        SUPPORTS_POINTER_DRAG
+          ? (e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', item.id);
+              onDragStart(item.id);
+            }
+          : undefined
+      }
+      onDragOver={
+        SUPPORTS_POINTER_DRAG
+          ? (e) => {
+              e.preventDefault();
+              onDragOverItem(item.id);
+            }
+          : undefined
+      }
+      onDrop={
+        SUPPORTS_POINTER_DRAG
+          ? (e) => {
+              e.preventDefault();
+              onDropOnItem(item.id);
+            }
+          : undefined
+      }
+      onDragEnd={SUPPORTS_POINTER_DRAG ? onDragEnd : undefined}
       data-testid={`sample-card-${item.pc9}`}
       data-sample-copy={copyType}
       className={`liquid-surface liquid-card-hover sample-card-perf rounded-2xl ${

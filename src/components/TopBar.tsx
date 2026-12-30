@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { Bell, BellRing, Cloud, Moon, Sun, Upload, User } from 'lucide-react';
 import type { BrandId, SampleItem } from '../types/sampling';
 import { BRANDS, BRAND_ORDER } from '../utils/samplingDomain';
@@ -18,7 +19,7 @@ interface TopBarProps {
   onToggleUpload: () => void;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   activeBrand,
   items,
   currentUser,
@@ -33,8 +34,18 @@ export function TopBar({
   onOpenUserModal,
   onToggleUpload,
 }: TopBarProps) {
-  const countByBrand = (brandId: BrandId) =>
-    items.filter((item) => item.brand === brandId).length;
+  const brandCounts = useMemo(() => {
+    const counts: Record<BrandId, number> = {
+      levis: 0,
+      orbico: 0,
+      liverpool: 0,
+    };
+    for (const item of items) {
+      counts[item.brand] += 1;
+    }
+    return counts;
+  }, [items]);
+  const countByBrand = (brandId: BrandId) => brandCounts[brandId];
 
   return (
     <>
@@ -45,6 +56,9 @@ export function TopBar({
               <img
                 src={`${import.meta.env.BASE_URL}assets/dekko-logo.jpg`}
                 alt="Dekko Isho Group logo"
+                width={32}
+                height={32}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="h-6 sm:h-8 w-auto object-contain rounded-md"
                 onError={(e) => {
@@ -226,4 +240,4 @@ export function TopBar({
       </nav>
     </>
   );
-}
+});

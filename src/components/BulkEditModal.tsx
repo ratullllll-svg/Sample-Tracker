@@ -1,21 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import type { BrandId, CategoryId, SampleItem } from '../types/sampling';
+import { CalendarClock, Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import type { BrandId, CategoryId, SampleItem, StageDefinition } from '../types/sampling';
 import {
   BRANDS,
   BRAND_ORDER,
   DEFAULT_SEASON_PRESETS,
+  collectBulkStageOptions,
   extractFaCode,
+  formatShortDate,
+  getStagesFor,
   isGeneralNoAwbSample,
+  nowLocalInput,
   resolveSampleSeason,
   type BulkEditSamplePatch,
+  type BulkStageUpdateMode,
+  type BulkStageUpdatePatch,
 } from '../utils/samplingDomain';
+
+export type BulkEditModalTab = 'details' | 'stage_dates';
 
 interface BulkEditModalProps {
   isOpen: boolean;
+  initialTab?: BulkEditModalTab;
+  stages: StageDefinition[];
   selectedItems: SampleItem[];
   onClose: () => void;
   onApply: (patch: BulkEditSamplePatch, keepOpen: boolean) => void;
+  onApplyStageUpdate: (patch: BulkStageUpdatePatch, keepOpen: boolean) => void;
 }
 
 type EditableFieldKey =
@@ -68,12 +79,50 @@ function summarizeField(values: string[]): { commonValue: string; mixedHint: str
   };
 }
 
+function makePresetDateTime(dayOffset: number, hours: number, minutes: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + dayOffset);
+  d.setHours(hours, minutes, 0, 0);
+  return nowLocalInput(d);
+}
+
 export function BulkEditModal({
   isOpen,
+  initialTab = 'details',
+  stages,
   selectedItems,
   onClose,
   onApply,
+  onApplyStageUpdate,
 }: BulkEditModalProps) {
+  const [activeTab, setActiveTab] = useState<BulkEditModalTab>(initialTab);
+
+  const stageOptions = useMemo(
+    () => collectBulkStageOptions(selectedItems, stages),
+    [selectedItems, stages],
+  );
+
+  const stageStats = useMemo(() => {
+    const map = new Map<string, { applicable: number; completed: number }>();
+    for (const st of stageOptions) {
+      map.set(st.id, { applicable: 0, completed: 0 });
+    }
+    for (const item of selectedItems) {
+      const validIds = new Set(
+        getStagesFor(item.brand, item.category, item.sampleType, item.stages).map((s) => s.id),
+      );
+      for (const st of stageOptions) {
+        if (!validIds.has(st.id)) continue;
+        const entry = map.get(st.id)!;
+        entry.applicable += 1;
+        if (item.stages?.[st.id]?.checked) {
+          entry.completed += 1;
+        }
+      }
+    }
+    return map;
+  }, [selectedItems, stageOptions]);
+
   const summary = useMemo(() => {
     return {
       sampleType: summarizeField(selectedItems.map((i) => i.sampleType || '')),
@@ -108,6 +157,24 @@ export function BulkEditModal({
   const [enabledFields, setEnabledFields] = useState<Set<EditableFieldKey>>(() => new Set());
   const [error, setError] = useState('');
 
+  // Stage Date & Time tab state
+  const [stageMode, setStageMode] = useState<BulkStageUpdateMode>('mark_done');
+  const [selectedStageIds, setSelectedStageIds] = useState<Set<string>>(() => new Set());
+  const [sharedDateTime, setSharedDateTime] = useState(() => nowLocalInput());
+  const [overwriteExistingDate, setOverwriteExistingDate] = useState(true);
+  const [applyRemarks, setApplyRemarks] = useState(false);
+  const [sharedRemarks, setSharedRemarks] = useState('');
+
+  const resetStageForm = () => {
+    setStageMode('mark_done');
+    setSelectedStageIds(new Set());
+    setSharedDateTime(nowLocalInput());
+    setOverwriteExistingDate(true);
+    setApplyRemarks(false);
+    setSharedRemarks('');
+    setError('');
+  };
+
   const resetFormFromSummary = () => {
     setSampleType(summary.sampleType.commonValue);
     setSeason(summary.season.commonValue);
@@ -128,13 +195,68 @@ export function BulkEditModal({
 
   useEffect(() => {
     if (isOpen) {
+      setActiveTab(initialTab);
       resetFormFromSummary();
+      resetStageForm();
     }
     // Re-sync initial values whenever modal opens or selectedItems set changes cleanly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, selectedItems]);
+  }, [isOpen, initialTab, selectedItems]);
 
   if (!isOpen || selectedItems.length === 0) return null;
+
+  const toggleStageId = (stageId: string) => {
+    setError('');
+    setSelectedStageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(stageId)) next.delete(stageId);
+      else next.add(stageId);
+      return next;
+    });
+  };
+
+  const handleSelectNextPendingStage = () => {
+    setError('');
+    const candidate = stageOptions.find((st) => {
+      const stat = stageStats.get(st.id);
+      return stat && stat.applicable > 0 && stat.completed < stat.applicable;
+    });
+    if (candidate) {
+      setSelectedStageIds(new Set([candidate.id]));
+    }
+  };
+
+  const handleStageSubmit = (keepOpen: boolean) => {
+    if (selectedStageIds.size === 0) {
+      setError('Select at least one stage to update.');
+      return;
+    }
+    const trimmedDate = sharedDateTime.trim();
+    if (stageMode !== 'reset' && !trimmedDate && !(stageMode === 'mark_done' && !overwriteExistingDate) && !applyRemarks) {
+      setError('Pick a date and time to apply to the selected PC9s.');
+      return;
+    }
+    if (stageMode === 'update_date_only' && !trimmedDate && !applyRemarks) {
+      setError('Pick a date and time (or enter remarks) to update completed stages.');
+      return;
+    }
+
+    onApplyStageUpdate(
+      {
+        stageIds: Array.from(selectedStageIds),
+        mode: stageMode,
+        dateTime: stageMode === 'reset' ? '' : trimmedDate,
+        overwriteExistingDate,
+        applyRemarks: stageMode === 'reset' ? false : applyRemarks,
+        remarks: sharedRemarks.trim(),
+      },
+      keepOpen,
+    );
+    if (keepOpen) {
+      setSelectedStageIds(new Set());
+      setError('');
+    }
+  };
 
   const markFieldDirty = (field: EditableFieldKey, active = true) => {
     setError('');
@@ -312,10 +434,59 @@ export function BulkEditModal({
           </button>
         </div>
 
+        <div className="px-5 py-2.5 border-b border-slate-900/8 dark:border-white/10 flex items-center gap-2 shrink-0 bg-slate-50/60 dark:bg-white/[0.03]">
+          <div
+            role="tablist"
+            aria-label="Bulk edit mode"
+            className="inline-flex items-center p-1 rounded-full bg-slate-900/5 dark:bg-white/10 gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'details'}
+              data-testid="bulk-tab-details"
+              onClick={() => {
+                setActiveTab('details');
+                setError('');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'details'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Sample Details</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'stage_dates'}
+              data-testid="bulk-tab-stage-dates"
+              onClick={() => {
+                setActiveTab('stage_dates');
+                setError('');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'stage_dates'
+                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Stage Date &amp; Time</span>
+            </button>
+          </div>
+        </div>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            handleSubmit(false);
+            if (activeTab === 'stage_dates') {
+              handleStageSubmit(false);
+            } else {
+              handleSubmit(false);
+            }
           }}
           noValidate
           className="flex-1 overflow-y-auto p-5 space-y-4"
@@ -329,6 +500,258 @@ export function BulkEditModal({
             </div>
           )}
 
+          {activeTab === 'stage_dates' ? (
+            <div className="space-y-4" data-testid="bulk-stage-dates-panel">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                  1. Action
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'mark_done',
+                        label: 'Mark Done & Set Time',
+                        desc: 'Check stages and stamp date/time',
+                      },
+                      {
+                        id: 'update_date_only',
+                        label: 'Update Time Only',
+                        desc: 'Only change already-done PC9s',
+                      },
+                      {
+                        id: 'reset',
+                        label: 'Uncheck / Reset',
+                        desc: 'Clear tick & timestamp',
+                      },
+                    ] as Array<{ id: BulkStageUpdateMode; label: string; desc: string }>
+                  ).map((opt) => {
+                    const isSelected = stageMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`bulk-stage-mode-${opt.id}`}
+                        onClick={() => {
+                          setStageMode(opt.id);
+                          setError('');
+                        }}
+                        className={`text-left rounded-xl border px-3 py-2.5 transition cursor-pointer ${
+                          isSelected
+                            ? opt.id === 'reset'
+                              ? 'border-rose-500/50 bg-rose-50/80 dark:bg-rose-500/15 text-rose-900 dark:text-rose-100'
+                              : 'border-emerald-600/50 bg-emerald-50/80 dark:bg-emerald-500/15 text-emerald-950 dark:text-emerald-100'
+                            : 'border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-slate-900/45 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-900/70'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold leading-tight">{opt.label}</div>
+                        <div className="text-[11px] opacity-75 mt-0.5 leading-snug">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {stageMode !== 'reset' && (
+                <div className="rounded-2xl border border-slate-900/10 dark:border-white/12 bg-white/60 dark:bg-slate-900/40 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="bulk-stage-modal-datetime"
+                      className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                    >
+                      2. Same Date &amp; Time for Selected PC9s
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSharedDateTime(nowLocalInput())}
+                        data-testid="bulk-preset-now"
+                        className="px-2.5 py-1 rounded-full border border-slate-900/12 dark:border-white/15 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 cursor-pointer"
+                      >
+                        Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSharedDateTime(makePresetDateTime(0, 9, 0))}
+                        className="px-2.5 py-1 rounded-full border border-slate-900/12 dark:border-white/15 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 cursor-pointer"
+                      >
+                        Today 09:00
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSharedDateTime(makePresetDateTime(0, 18, 0))}
+                        className="px-2.5 py-1 rounded-full border border-slate-900/12 dark:border-white/15 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 cursor-pointer"
+                      >
+                        Today 18:00
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSharedDateTime(makePresetDateTime(-1, 18, 0))}
+                        className="px-2.5 py-1 rounded-full border border-slate-900/12 dark:border-white/15 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500/50 cursor-pointer"
+                      >
+                        Yesterday 18:00
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    id="bulk-stage-modal-datetime"
+                    data-testid="bulk-stage-modal-datetime"
+                    type="datetime-local"
+                    value={sharedDateTime}
+                    onChange={(e) => {
+                      setSharedDateTime(e.target.value);
+                      setError('');
+                    }}
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+
+                  {stageMode === 'mark_done' && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={overwriteExistingDate}
+                        onChange={(e) => setOverwriteExistingDate(e.target.checked)}
+                        data-testid="bulk-overwrite-date-checkbox"
+                        className="w-3.5 h-3.5 rounded accent-emerald-600 dark:accent-emerald-400 cursor-pointer"
+                      />
+                      <span className="text-xs text-slate-700 dark:text-slate-200">
+                        Overwrite existing date &amp; time if a stage is already completed
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {stageMode === 'reset' ? '2.' : '3.'} Select Stage(s) ({selectedStageIds.size} selected)
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSelectNextPendingStage}
+                      className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                    >
+                      Select Next Pending
+                    </button>
+                    {selectedStageIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStageIds(new Set())}
+                        className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {stageOptions.map((stage, idx) => {
+                    const checked = selectedStageIds.has(stage.id);
+                    const stat = stageStats.get(stage.id) || { applicable: 0, completed: 0 };
+                    return (
+                      <label
+                        key={stage.id}
+                        data-testid={`bulk-stage-option-${stage.id}`}
+                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 cursor-pointer transition select-none ${
+                          checked
+                            ? stageMode === 'reset'
+                              ? 'border-rose-500/50 bg-rose-50/75 dark:bg-rose-500/15'
+                              : 'border-emerald-600/50 bg-emerald-50/75 dark:bg-emerald-500/15'
+                            : 'border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-slate-900/45 hover:bg-white dark:hover:bg-slate-900/75'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStageId(stage.id)}
+                          className="w-3.5 h-3.5 rounded accent-emerald-600 dark:accent-emerald-400 cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {String(idx + 1).padStart(2, '0')}. {stage.label}
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {stat.completed}/{stat.applicable} done
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {stageMode !== 'reset' && (
+                <div className="pt-2 border-t border-slate-900/8 dark:border-white/10 space-y-2">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={applyRemarks}
+                      onChange={(e) => setApplyRemarks(e.target.checked)}
+                      data-testid="bulk-stage-apply-remarks-checkbox"
+                      className="w-3.5 h-3.5 rounded accent-emerald-600 dark:accent-emerald-400 cursor-pointer"
+                    />
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Also set same remarks on selected stage(s)
+                    </span>
+                  </label>
+                  {applyRemarks && (
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={sharedRemarks}
+                      onChange={(e) => setSharedRemarks(e.target.value)}
+                      data-testid="bulk-stage-remarks-input"
+                      placeholder="Optional note (e.g. Sent together to wash house)"
+                      className={INPUT_CLS}
+                    />
+                  )}
+                </div>
+              )}
+
+              {selectedStageIds.size > 0 && (
+                <div
+                  data-testid="bulk-stage-preview"
+                  className="rounded-xl border border-slate-900/10 dark:border-white/12 bg-slate-900/[0.03] dark:bg-white/[0.05] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-200"
+                >
+                  {stageMode === 'reset' ? (
+                    <>
+                      Will uncheck and clear date/time for{' '}
+                      <strong className="font-semibold">
+                        {selectedStageIds.size} stage{selectedStageIds.size === 1 ? '' : 's'}
+                      </strong>{' '}
+                      across <strong className="font-semibold">{selectedItems.length} PC9s</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Will{' '}
+                      <strong className="font-semibold">
+                        {stageMode === 'update_date_only'
+                          ? 'update date/time on already-done'
+                          : 'mark done & set'}
+                      </strong>{' '}
+                      <strong className="font-semibold">
+                        {selectedStageIds.size} stage{selectedStageIds.size === 1 ? '' : 's'}
+                      </strong>
+                      {sharedDateTime ? (
+                        <>
+                          {' '}
+                          to{' '}
+                          <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                            {formatShortDate(sharedDateTime)}
+                          </span>
+                        </>
+                      ) : null}{' '}
+                      for <strong className="font-semibold">{selectedItems.length} PC9s</strong>.
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               {renderFieldLabel(
@@ -639,12 +1062,14 @@ export function BulkEditModal({
               </div>
             </div>
           </div>
+            </>
+          )}
         </form>
 
         <div className="px-5 py-3.5 border-t border-slate-900/8 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
-            onClick={resetFormFromSummary}
+            onClick={activeTab === 'stage_dates' ? resetStageForm : resetFormFromSummary}
             data-testid="bulk-edit-reset-btn"
             className="liquid-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
           >
@@ -660,25 +1085,51 @@ export function BulkEditModal({
             >
               Close
             </button>
-            <button
-              type="button"
-              disabled={enabledFields.size === 0}
-              onClick={() => handleSubmit(true)}
-              data-testid="bulk-edit-apply-stay-btn"
-              className="liquid-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/85 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/25 disabled:opacity-45 cursor-pointer"
-            >
-              <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Apply &amp; Re-Edit</span>
-            </button>
-            <button
-              type="button"
-              disabled={enabledFields.size === 0}
-              onClick={() => handleSubmit(false)}
-              data-testid="bulk-edit-save-btn"
-              className="liquid-btn px-5 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm disabled:opacity-45 cursor-pointer"
-            >
-              Apply {enabledFields.size > 0 ? `${enabledFields.size} Change${enabledFields.size === 1 ? '' : 's'}` : 'Changes'} &amp; Done
-            </button>
+            {activeTab === 'stage_dates' ? (
+              <>
+                <button
+                  type="button"
+                  disabled={selectedStageIds.size === 0}
+                  onClick={() => handleStageSubmit(true)}
+                  data-testid="bulk-stage-apply-stay-btn"
+                  className="liquid-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/85 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/25 disabled:opacity-45 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Apply &amp; Update Another</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedStageIds.size === 0}
+                  onClick={() => handleStageSubmit(false)}
+                  data-testid="bulk-stage-save-btn"
+                  className="liquid-btn px-5 py-2 rounded-full text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 shadow-sm disabled:opacity-45 cursor-pointer"
+                >
+                  Apply to {selectedItems.length} PC9{selectedItems.length === 1 ? '' : 's'} &amp; Done
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={enabledFields.size === 0}
+                  onClick={() => handleSubmit(true)}
+                  data-testid="bulk-edit-apply-stay-btn"
+                  className="liquid-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/85 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/90 dark:hover:bg-emerald-500/25 disabled:opacity-45 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Apply &amp; Re-Edit</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={enabledFields.size === 0}
+                  onClick={() => handleSubmit(false)}
+                  data-testid="bulk-edit-save-btn"
+                  className="liquid-btn px-5 py-2 rounded-full text-xs font-semibold bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-950 hover:bg-slate-900 dark:hover:bg-white shadow-sm disabled:opacity-45 cursor-pointer"
+                >
+                  Apply {enabledFields.size > 0 ? `${enabledFields.size} Change${enabledFields.size === 1 ? '' : 's'}` : 'Changes'} &amp; Done
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

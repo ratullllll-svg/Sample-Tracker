@@ -2348,6 +2348,168 @@ export function applyBulkEditToSamples(
   return { nextItems, changedItems, appliedFieldLabels };
 }
 
+export type BulkStageUpdateMode = 'mark_done' | 'update_date_only' | 'reset';
+
+export interface BulkStageUpdatePatch {
+  stageIds: string[];
+  mode: BulkStageUpdateMode;
+  dateTime?: string;
+  overwriteExistingDate?: boolean;
+  remarks?: string;
+  applyRemarks?: boolean;
+}
+
+export interface BulkStageUpdateResult {
+  nextItems: SampleItem[];
+  changedItems: SampleItem[];
+  skippedCount: number;
+  appliedStageLabels: string[];
+}
+
+export function collectBulkStageOptions(
+  selectedItems: SampleItem[],
+  fallbackStages: StageDefinition[],
+): StageDefinition[] {
+  if (selectedItems.length === 0) return fallbackStages;
+  const seen = new Set<string>();
+  const ordered: StageDefinition[] = [];
+  for (const stage of fallbackStages) {
+    if (!seen.has(stage.id)) {
+      seen.add(stage.id);
+      ordered.push(stage);
+    }
+  }
+  for (const item of selectedItems) {
+    for (const stage of getStagesFor(item.brand, item.category, item.sampleType, item.stages)) {
+      if (!seen.has(stage.id)) {
+        seen.add(stage.id);
+        ordered.push(stage);
+      }
+    }
+  }
+  return ordered;
+}
+
+export function applyBulkStageUpdateToSamples(
+  items: SampleItem[],
+  targetIds: Set<string>,
+  patch: BulkStageUpdatePatch,
+  actorName: string,
+  timestamp = nowLocalInput(),
+): BulkStageUpdateResult {
+  const uniqueStageIds = Array.from(new Set(patch.stageIds.map((id) => id.trim()).filter(Boolean)));
+  if (targetIds.size === 0 || uniqueStageIds.length === 0) {
+    return { nextItems: items, changedItems: [], skippedCount: 0, appliedStageLabels: [] };
+  }
+
+  const cleanDateTime = String(patch.dateTime ?? '').trim().slice(0, 40);
+  const overwriteExistingDate = patch.overwriteExistingDate !== false;
+  const shouldApplyRemarks = Boolean(patch.applyRemarks);
+  const cleanRemarks = shouldApplyRemarks ? String(patch.remarks ?? '').trim().slice(0, 240) : '';
+
+  if (patch.mode === 'update_date_only' && !cleanDateTime && !shouldApplyRemarks) {
+    return { nextItems: items, changedItems: [], skippedCount: 0, appliedStageLabels: [] };
+  }
+
+  const actor = actorName.trim() || 'Team';
+  const changedItems: SampleItem[] = [];
+  let skippedCount = 0;
+  const stageLabelMap = new Map<string, string>();
+
+  const nextItems = items.map((item) => {
+    if (!targetIds.has(item.id)) return item;
+
+    const itemStages = getStagesFor(item.brand, item.category, item.sampleType, item.stages);
+    const validStageMap = new Map(itemStages.map((s) => [s.id, s]));
+    const nextStages = { ...item.stages };
+    let itemChanged = false;
+
+    for (const stageId of uniqueStageIds) {
+      const stageDef = validStageMap.get(stageId);
+      if (!stageDef) continue;
+      if (!stageLabelMap.has(stageId)) {
+        stageLabelMap.set(stageId, stageDef.label);
+      }
+
+      const prevEntry = item.stages[stageId];
+
+      if (patch.mode === 'reset') {
+        const nextEntry: StageProgressEntry = {
+          checked: false,
+          date: '',
+          updatedBy: '',
+        };
+        if (prevEntry?.remarks) {
+          nextEntry.remarks = prevEntry.remarks;
+        }
+        nextStages[stageId] = nextEntry;
+        itemChanged = true;
+        continue;
+      }
+
+      if (patch.mode === 'update_date_only') {
+        if (!prevEntry?.checked) continue;
+        const nextDate = cleanDateTime || prevEntry.date || '';
+        const nextEntry: StageProgressEntry = {
+          checked: true,
+          date: nextDate,
+          updatedBy: actor,
+        };
+        if (prevEntry.outcome === 'approved' || prevEntry.outcome === 'rejected') {
+          nextEntry.outcome = prevEntry.outcome;
+        }
+        const resolvedRemarks = shouldApplyRemarks ? cleanRemarks : prevEntry.remarks || '';
+        if (resolvedRemarks) {
+          nextEntry.remarks = resolvedRemarks;
+        }
+        nextStages[stageId] = nextEntry;
+        itemChanged = true;
+        continue;
+      }
+
+      // mode === 'mark_done'
+      const nextDate =
+        cleanDateTime && (overwriteExistingDate || !prevEntry?.date)
+          ? cleanDateTime
+          : prevEntry?.date || cleanDateTime || timestamp;
+      const nextEntry: StageProgressEntry = {
+        checked: true,
+        date: nextDate,
+        updatedBy: actor,
+      };
+      if (prevEntry?.outcome === 'approved' || prevEntry?.outcome === 'rejected') {
+        nextEntry.outcome = prevEntry.outcome;
+      }
+      const resolvedRemarks = shouldApplyRemarks ? cleanRemarks : prevEntry?.remarks || '';
+      if (resolvedRemarks) {
+        nextEntry.remarks = resolvedRemarks;
+      }
+      nextStages[stageId] = nextEntry;
+      itemChanged = true;
+    }
+
+    if (!itemChanged) {
+      skippedCount += 1;
+      return item;
+    }
+
+    const updated: SampleItem = {
+      ...item,
+      stages: nextStages,
+      lastUpdatedBy: actor,
+      lastUpdatedAt: timestamp,
+    };
+    changedItems.push(updated);
+    return updated;
+  });
+
+  const appliedStageLabels = uniqueStageIds
+    .map((id) => stageLabelMap.get(id))
+    .filter((label): label is string => Boolean(label));
+
+  return { nextItems, changedItems, skippedCount, appliedStageLabels };
+}
+
 export const DEFAULT_WORKSPACE_ID = 'dekko_isho_team';
 
 export function sanitizeWorkspaceId(raw: string): string {
@@ -2365,9 +2527,9 @@ export function getInitialVisibleCardLimit(
   deviceMemoryGb?: number,
 ): number {
   if (typeof deviceMemoryGb === 'number' && deviceMemoryGb > 0 && deviceMemoryGb <= 2) {
-    return 14;
+    return 10;
   }
-  return isCompactViewport ? 16 : 28;
+  return isCompactViewport ? 12 : 28;
 }
 
 export function shouldDefaultCollapseDashboard(

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Activity, Calendar, ChevronDown, ChevronRight, Layers, Tag, User } from 'lucide-react';
 import type { OrganizeMode } from '../types/sampling';
 import type { SampleGroup } from '../utils/samplingDomain';
@@ -14,7 +14,7 @@ interface SampleGroupSectionProps {
   children: ReactNode;
 }
 
-export function SampleGroupSection({
+export const SampleGroupSection = memo(function SampleGroupSection({
   group,
   mode,
   isCollapsed,
@@ -121,4 +121,4 @@ export function SampleGroupSection({
       {!isCollapsed && <div className="space-y-2.5 pl-0 sm:pl-2">{children}</div>}
     </div>
   );
-}
+});

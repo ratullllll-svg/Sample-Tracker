@@ -1,7 +1,9 @@
 import {
   extractDhlAwbFromText,
+  extractMultipleDhlAwbsFromPages,
   type DhlAwbExtractionResult,
 } from './dhlAwbExtractor';
+import type { ExtractedDhlPdfEntry } from './dhlBatchMatcher';
 
 let pdfjsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
 
@@ -20,9 +22,9 @@ async function loadPdfJs() {
   return pdfjsPromise;
 }
 
-export async function extractTextFromPdfArrayBuffer(
+export async function extractPagesFromPdfArrayBuffer(
   data: ArrayBuffer | Uint8Array,
-): Promise<string> {
+): Promise<string[]> {
   const pdfjsLib = await loadPdfJs();
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   const loadingTask = pdfjsLib.getDocument({
@@ -57,6 +59,13 @@ export async function extractTextFromPdfArrayBuffer(
   if (typeof loadingTask.destroy === 'function') {
     await loadingTask.destroy();
   }
+  return pageTexts;
+}
+
+export async function extractTextFromPdfArrayBuffer(
+  data: ArrayBuffer | Uint8Array,
+): Promise<string> {
+  const pageTexts = await extractPagesFromPdfArrayBuffer(data);
   return pageTexts.join('\n\n');
 }
 
@@ -82,4 +91,69 @@ export async function extractDhlAwbFromPdfFile(
   }
 
   return extracted;
+}
+
+export interface BatchDhlFileError {
+  fileName: string;
+  reason: string;
+}
+
+export interface BatchDhlPdfExtractionResult {
+  entries: ExtractedDhlPdfEntry[];
+  errors: BatchDhlFileError[];
+  fileCount: number;
+}
+
+export async function extractBatchDhlAwbsFromPdfFiles(
+  files: File[],
+): Promise<BatchDhlPdfExtractionResult> {
+  const entries: ExtractedDhlPdfEntry[] = [];
+  const errors: BatchDhlFileError[] = [];
+
+  for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
+    const file = files[fileIndex];
+    const lowerName = file.name.toLowerCase();
+    if (file.type && file.type !== 'application/pdf' && !lowerName.endsWith('.pdf')) {
+      errors.push({
+        fileName: file.name,
+        reason: 'Not a valid PDF (.pdf) file.',
+      });
+      continue;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const pages = await extractPagesFromPdfArrayBuffer(buffer);
+      const pageMatches = extractMultipleDhlAwbsFromPages(pages);
+
+      if (pageMatches.length === 0) {
+        errors.push({
+          fileName: file.name,
+          reason: 'No DHL Waybill / AWB number found in PDF.',
+        });
+        continue;
+      }
+
+      pageMatches.forEach((match, matchIdx) => {
+        entries.push({
+          ...match,
+          entryId: `dhl_${Date.now()}_${fileIndex}_${matchIdx}_${Math.random()
+            .toString(36)
+            .slice(2, 6)}`,
+          fileName: file.name,
+        });
+      });
+    } catch (err) {
+      errors.push({
+        fileName: file.name,
+        reason: err instanceof Error ? err.message : 'Unable to read PDF.',
+      });
+    }
+  }
+
+  return {
+    entries,
+    errors,
+    fileCount: files.length,
+  };
 }

@@ -125,3 +125,120 @@ export function extractDhlAwbFromText(rawText: string): DhlAwbExtractionResult |
 
   return null;
 }
+
+export interface DhlPageExtraction extends DhlAwbExtractionResult {
+  pageNumbers: number[];
+  searchContextText: string;
+}
+
+function collectAllDistinctMatchesOnPage(pageText: string): DhlAwbExtractionResult[] {
+  const normalizedLines = pageText
+    .replace(/\r\n/g, '\n')
+    .replace(/\u00A0/g, ' ');
+  const singleLine = normalizedLines.replace(/\s+/g, ' ');
+  const shipmentDate = extractShipmentDate(normalizedLines);
+  const contents = extractContentsSnippet(normalizedLines);
+
+  const found = new Map<string, DhlAwbExtractionResult>();
+  const register = (
+    rawDigits: string,
+    matchedSource: DhlAwbExtractionResult['matchedSource'],
+  ) => {
+    const clean = digitsOnly(rawDigits);
+    if (!isLikelyValidDhlAwb(clean) || found.has(clean)) return;
+    found.set(clean, {
+      awbNumber: clean,
+      formattedAwb: formatDhlAwbDisplay(clean),
+      matchedSource,
+      ...(shipmentDate ? { shipmentDate } : {}),
+      ...(contents ? { contents } : {}),
+    });
+  };
+
+  const waybillRegex = /\bWAYBILL\b(?:\s*(?:NO\.?|NUMBER|#|:|-))*\s*(\d(?:[\s-]?\d){9})\b/gi;
+  for (const source of [normalizedLines, singleLine]) {
+    let match: RegExpExecArray | null;
+    waybillRegex.lastIndex = 0;
+    while ((match = waybillRegex.exec(source)) !== null) {
+      register(match[1], 'waybill_label');
+    }
+  }
+
+  const awbLabelRegex =
+    /\b(?:DHL\s*)?(?:AWB|AIR\s*WAYBILL)\b(?:\s*(?:NO\.?|NUMBER|#|:|-))*\s*(\d(?:[\s-]?\d){9})\b/gi;
+  for (const source of [normalizedLines, singleLine]) {
+    let match: RegExpExecArray | null;
+    awbLabelRegex.lastIndex = 0;
+    while ((match = awbLabelRegex.exec(source)) !== null) {
+      register(match[1], 'awb_label');
+    }
+  }
+
+  if (found.size === 0) {
+    const single = extractDhlAwbFromText(pageText);
+    if (single) {
+      found.set(single.awbNumber, single);
+    }
+  }
+
+  return Array.from(found.values());
+}
+
+/**
+ * Extracts all distinct DHL AWBs across an array of PDF page texts,
+ * merging multi-page waybill+proforma sets that belong to the same AWB
+ * while splitting multi-AWB batch PDFs into separate entries.
+ */
+export function extractMultipleDhlAwbsFromPages(
+  pages: string[],
+): DhlPageExtraction[] {
+  const byAwb = new Map<string, DhlPageExtraction>();
+
+  pages.forEach((pageText, index) => {
+    const pageNumber = index + 1;
+    const matches = collectAllDistinctMatchesOnPage(pageText);
+    const pageShipmentDate = extractShipmentDate(pageText.replace(/\r\n/g, '\n'));
+    const pageContents = extractContentsSnippet(pageText.replace(/\r\n/g, '\n'));
+
+    for (const match of matches) {
+      const existing = byAwb.get(match.awbNumber);
+      if (existing) {
+        if (!existing.pageNumbers.includes(pageNumber)) {
+          existing.pageNumbers.push(pageNumber);
+        }
+        if (!existing.shipmentDate && (match.shipmentDate || pageShipmentDate)) {
+          existing.shipmentDate = match.shipmentDate || pageShipmentDate;
+        }
+        if (!existing.contents && (match.contents || pageContents)) {
+          existing.contents = match.contents || pageContents;
+        }
+        existing.searchContextText = `${existing.searchContextText}\n${pageText}`;
+      } else {
+        byAwb.set(match.awbNumber, {
+          ...match,
+          ...(pageShipmentDate && !match.shipmentDate
+            ? { shipmentDate: pageShipmentDate }
+            : {}),
+          ...(pageContents && !match.contents ? { contents: pageContents } : {}),
+          pageNumbers: [pageNumber],
+          searchContextText: pageText,
+        });
+      }
+    }
+  });
+
+  if (byAwb.size === 0 && pages.length > 0) {
+    const fallbackText = pages.join('\n\n');
+    const single = extractDhlAwbFromText(fallbackText);
+    if (single) {
+      byAwb.set(single.awbNumber, {
+        ...single,
+        pageNumbers: pages.map((_, idx) => idx + 1),
+        searchContextText: fallbackText,
+      });
+    }
+  }
+
+  return Array.from(byAwb.values());
+}
+

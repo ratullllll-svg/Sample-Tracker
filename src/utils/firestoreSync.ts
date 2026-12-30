@@ -384,6 +384,33 @@ export async function bulkUpdateSamplesProgressInCloud(
   }
 }
 
+export async function bulkUpdateSamplesAwbInCloud(
+  workspaceId: string,
+  updatedItems: SampleItem[],
+): Promise<void> {
+  if (updatedItems.length === 0) return;
+  const safeWs = sanitizeWorkspaceId(workspaceId);
+  const path = `workspaces/${safeWs}/samples`;
+  try {
+    for (let i = 0; i < updatedItems.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const item of updatedItems.slice(i, i + 400)) {
+        const safeId = sanitizeFirestoreId(item.id, 'sample');
+        batch.update(doc(db, 'workspaces', safeWs, 'samples', safeId), {
+          awbNumber: truncateStr(item.awbNumber, 80, ''),
+          stages: sanitizeStagesMap(item.brand, item.category, item.stages, item.sampleType),
+          lastUpdatedBy: truncateStr(item.lastUpdatedBy, 80, 'Team'),
+          lastUpdatedAt: truncateStr(item.lastUpdatedAt || nowLocalInput(), 64, ''),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function bulkUpdateSamplesDetailsInCloud(
   workspaceId: string,
   updatedItems: SampleItem[],
