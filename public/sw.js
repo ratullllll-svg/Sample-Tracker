@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'dekko-static-v1';
+const STATIC_CACHE = 'dekko-static-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -32,6 +32,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.origin !== self.location.origin) return;
+  if (
+    url.pathname.includes('/@') ||
+    url.pathname.includes('/node_modules/') ||
+    url.pathname.includes('/src/')
+  ) {
+    return;
+  }
   const isCacheableStatic =
     url.pathname.includes('/assets/') ||
     url.pathname.includes('/icons/') ||
@@ -39,17 +46,22 @@ self.addEventListener('fetch', (event) => {
   if (!isCacheableStatic) return;
 
   event.respondWith(
-    caches.open(STATIC_CACHE).then((cache) =>
-      cache.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            cache.put(req, res.clone()).catch(() => {});
-          }
-          return res;
-        });
-      }),
-    ),
+    caches
+      .open(STATIC_CACHE)
+      .then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req)
+            .then((res) => {
+              if (res && res.ok && res.type === 'basic') {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => Response.error());
+        }),
+      )
+      .catch(() => fetch(req).catch(() => Response.error())),
   );
 });
 
