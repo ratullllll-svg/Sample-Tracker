@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -45,6 +46,64 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
+
+      - name: Wait for branch Pages build to finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          node -e '
+            const token = process.env.GH_TOKEN;
+            const repo = process.env.REPO;
+            const sha = process.env.SHA;
+            const deadline = Date.now() + 180000;
+            const headers = {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "deploy-pages-sync",
+            };
+            (async () => {
+              let sawRun = false;
+              let attempt = 0;
+              while (Date.now() < deadline) {
+                attempt++;
+                try {
+                  const res = await fetch(
+                    `https://api.github.com/repos/${repo}/actions/runs?event=dynamic&head_sha=${sha}&per_page=10`,
+                    { headers },
+                  );
+                  if (res.ok) {
+                    const data = await res.json();
+                    const runs = data.workflow_runs || [];
+                    if (runs.length > 0) {
+                      sawRun = true;
+                      const active = runs.some((r) => r.status !== "completed");
+                      console.log(
+                        `Check ${attempt}: found ${runs.length} dynamic Pages run(s), statuses: ${runs.map((r) => r.status).join(", ")}`,
+                      );
+                      if (!active) {
+                        console.log("Branch Pages build finished; deploying built dist last.");
+                        await new Promise((r) => setTimeout(r, 4000));
+                        return;
+                      }
+                    } else if (sawRun || attempt >= 3) {
+                      console.log("No active branch Pages build detected; proceeding to deploy.");
+                      return;
+                    }
+                  } else {
+                    console.log(`Check ${attempt}: API returned ${res.status}; proceeding.`);
+                    return;
+                  }
+                } catch (err) {
+                  console.log(`Check ${attempt}: ${err.message}; proceeding.`);
+                  return;
+                }
+                await new Promise((r) => setTimeout(r, 5000));
+              }
+              console.log("Timed out waiting for branch Pages build; deploying dist now.");
+            })();
+          '
 
       - name: Deploy to GitHub Pages
         id: deployment
